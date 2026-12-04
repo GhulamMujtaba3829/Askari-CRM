@@ -1,0 +1,8 @@
+{
+  "name": "Apex Visa CRM & Management Portal",
+  "description": "Enterprise Visa Consultancy CRM & Business Operations Management Portal with RBAC, client lifecycle tracking, and workflow automation. Prepared by Ghulam Mujtaba.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
