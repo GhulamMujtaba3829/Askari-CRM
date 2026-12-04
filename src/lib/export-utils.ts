@@ -1,9 +1,8 @@
 import { db } from './database-adapter';
 
-export function exportToCsv(filename: string, rows: Record<string, unknown>[], reportTitle: string): void {
+export function exportToCsv(filename: string, rows: Record<string, unknown>[], reportTitle: string): boolean {
   if (!rows || rows.length === 0) {
-    alert('No records available to export.');
-    return;
+    return false;
   }
 
   const headers = Object.keys(rows[0]);
@@ -41,6 +40,7 @@ export function exportToCsv(filename: string, rows: Record<string, unknown>[], r
       filename,
     },
   });
+  return true;
 }
 
 export function downloadTextFile(filename: string, content: string, reportTitle: string): void {

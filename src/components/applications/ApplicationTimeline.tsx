@@ -1,7 +1,7 @@
 import React from 'react';
 import { TimelineEvent } from '../../types/crm';
 import { formatDateTime } from '../../lib/date-utils';
-import { CheckCircle2, Clock, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 
 interface ApplicationTimelineProps {
   events: TimelineEvent[];
@@ -18,11 +18,11 @@ export const ApplicationTimeline: React.FC<ApplicationTimelineProps> = ({ events
 
   return (
     <div className="relative pl-6 space-y-5 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-800">
-      {events.map((evt, idx) => (
+      {events.map((evt) => (
         <div key={evt.id} className="relative group">
           {/* Node marker */}
-          <div className="absolute -left-6 top-1 w-4 h-4 rounded-full bg-amber-500 border-2 border-white dark:border-slate-900 flex items-center justify-center">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-950" />
+          <div className="absolute -left-6 top-1 w-4 h-4 rounded-full bg-red-600 border-2 border-white dark:border-slate-900 flex items-center justify-center">
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 text-xs">
@@ -34,7 +34,7 @@ export const ApplicationTimeline: React.FC<ApplicationTimelineProps> = ({ events
                     <ArrowRight size={12} className="text-slate-400" />
                   </>
                 )}
-                <span className="text-amber-600 dark:text-amber-400">{evt.to_stage}</span>
+                <span className="text-red-600 dark:text-red-400">{evt.to_stage}</span>
               </div>
               <span className="text-[10px] text-slate-400 whitespace-nowrap">
                 {formatDateTime(evt.created_at)}

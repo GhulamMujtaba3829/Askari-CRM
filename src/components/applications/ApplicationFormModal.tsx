@@ -23,6 +23,10 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const clients = db.getClients();
   const settings = db.getSettings();
 
+  const [useQuickClient, setUseQuickClient] = useState(false);
+  const [quickClientName, setQuickClientName] = useState('');
+  const [quickClientPhone, setQuickClientPhone] = useState('');
+
   const [formData, setFormData] = useState({
     client_id: defaultClientId || (clients[0]?.id || ''),
     destination_country: settings.configured_destinations[0] || 'United Kingdom',
@@ -45,7 +49,14 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
   const todayStr = new Date().toISOString().split('T')[0];
 
   useEffect(() => {
+    if (!isOpen) return;
+    const latestClients = db.getClients();
+    const latestSettings = db.getSettings();
+
     if (appToEdit) {
+      setUseQuickClient(false);
+      setQuickClientName('');
+      setQuickClientPhone('');
       setFormData({
         client_id: appToEdit.client_id,
         destination_country: appToEdit.destination_country,
@@ -66,11 +77,14 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       });
     } else {
       const targetDefault = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const initialClientId = defaultClientId || (clients[0]?.id || '');
-      const initialClient = clients.find((c) => c.id === initialClientId);
+      const initialClientId = defaultClientId || (latestClients[0]?.id || '');
+      const initialClient = latestClients.find((c) => c.id === initialClientId);
+      setUseQuickClient(latestClients.length === 0);
+      setQuickClientName('');
+      setQuickClientPhone('');
       setFormData({
         client_id: initialClientId,
-        destination_country: settings.configured_destinations[0] || 'United Kingdom',
+        destination_country: latestSettings.configured_destinations[0] || 'United Kingdom',
         visa_category: 'Visit / Tourist',
         care_of_reference: initialClient?.care_of_reference || '',
         current_stage: 'New Lead',
@@ -93,20 +107,44 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.client_id) {
+    let resolvedClientId = formData.client_id;
+
+    if (!appToEdit && useQuickClient) {
+      if (!quickClientName.trim()) {
+        addToast('Please enter a client name for this case.', 'error');
+        return;
+      }
+      const createdClient = db.createClient({
+        full_name: quickClientName.trim(),
+        email: `${quickClientName.trim().toLowerCase().replace(/[^a-z0-9]/g, '.') || 'client'}@client.local`,
+        phone: quickClientPhone.trim() || '+92 300 0000000',
+        country_of_residence: 'Pakistan',
+        nationality: 'Pakistani',
+        preferred_language: 'English',
+        lead_source: formData.care_of_reference?.trim()
+          ? `Care Of / Ref: ${formData.care_of_reference.trim()}`
+          : 'Direct',
+        care_of_reference: formData.care_of_reference?.trim() || undefined,
+        priority: formData.priority,
+        status: 'In Consultation',
+      });
+      resolvedClientId = createdClient.id;
+    } else if (!resolvedClientId) {
       addToast('Please select a client for this case.', 'error');
       return;
     }
 
+    const payload = { ...formData, client_id: resolvedClientId };
+
     if (appToEdit) {
-      const updated = db.updateApplication(appToEdit.id, formData);
+      const updated = db.updateApplication(appToEdit.id, payload);
       if (updated) {
         addToast(`Visa application ${updated.application_ref} updated.`);
         onSaved(updated);
         onClose();
       }
     } else {
-      const created = db.createApplication(formData);
+      const created = db.createApplication(payload);
       addToast(`New visa case initiated: ${created.application_ref}`, 'success');
       onSaved(created);
       onClose();
@@ -130,39 +168,70 @@ export const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto max-h-[80vh] space-y-4 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Client Dossier *
-              </label>
-              <select
-                required
-                value={formData.client_id}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  if (!appToEdit) {
-                    const prevClient = clients.find((c) => c.id === formData.client_id);
-                    const nextClient = clients.find((c) => c.id === nextId);
-                    const shouldReplaceRef =
-                      !formData.care_of_reference ||
-                      formData.care_of_reference === (prevClient?.care_of_reference || '');
-                    setFormData({
-                      ...formData,
-                      client_id: nextId,
-                      care_of_reference: shouldReplaceRef
-                        ? nextClient?.care_of_reference || ''
-                        : formData.care_of_reference,
-                    });
-                  } else {
-                    setFormData({ ...formData, client_id: nextId });
-                  }
-                }}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
-              >
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.full_name} ({c.client_ref} — {c.country_of_residence})
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-medium text-slate-700 dark:text-slate-300">
+                  Client Dossier *
+                </label>
+                {!appToEdit && clients.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setUseQuickClient((prev) => !prev)}
+                    className="text-[11px] font-bold text-[#0b1670] dark:text-blue-400 hover:underline"
+                  >
+                    {useQuickClient ? 'Select Existing Client' : '+ Quick New Client'}
+                  </button>
+                )}
+              </div>
+              {!appToEdit && useQuickClient ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={quickClientName}
+                    onChange={(e) => setQuickClientName(e.target.value)}
+                    placeholder="Client full name *"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
+                  />
+                  <input
+                    type="text"
+                    value={quickClientPhone}
+                    onChange={(e) => setQuickClientPhone(e.target.value)}
+                    placeholder="Phone (+92...)"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
+                  />
+                </div>
+              ) : (
+                <select
+                  required
+                  value={formData.client_id}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (!appToEdit) {
+                      const prevClient = clients.find((c) => c.id === formData.client_id);
+                      const nextClient = clients.find((c) => c.id === nextId);
+                      const shouldReplaceRef =
+                        !formData.care_of_reference ||
+                        formData.care_of_reference === (prevClient?.care_of_reference || '');
+                      setFormData({
+                        ...formData,
+                        client_id: nextId,
+                        care_of_reference: shouldReplaceRef
+                          ? nextClient?.care_of_reference || ''
+                          : formData.care_of_reference,
+                      });
+                    } else {
+                      setFormData({ ...formData, client_id: nextId });
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
+                >
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name} ({c.client_ref} — {c.country_of_residence})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>

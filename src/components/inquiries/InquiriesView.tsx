@@ -124,7 +124,9 @@ export const InquiriesView: React.FC<InquiriesViewProps> = ({ onConvertedToClien
       Status: i.status,
       Details: i.query_details,
     }));
-    exportToCsv('daily_inquiries_calls_log', rows, 'Daily Inquiries & Care Of Reference Log');
+    if (exportToCsv('daily_inquiries_calls_log', rows, 'Daily Inquiries & Care Of Reference Log')) {
+      addToast(`Exported ${rows.length} inquiry record(s) to CSV.`, 'success');
+    }
   };
 
   const getStatusClass = (status: InquiryStatus) => {

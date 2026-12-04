@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Filter,
@@ -35,6 +35,11 @@ export const ApplicationList: React.FC<ApplicationListProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 8;
 
+  useEffect(() => {
+    setDestinationFilter(initialDestinationFilter || 'all');
+    setCurrentPage(1);
+  }, [initialDestinationFilter]);
+
   const [selectedApp, setSelectedApp] = useState<ApplicationRecord | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -67,7 +72,8 @@ export const ApplicationList: React.FC<ApplicationListProps> = ({
   }, [applications, search, destinationFilter, categoryFilter, stageFilter]);
 
   const totalPages = Math.ceil(filteredApps.length / pageSize) || 1;
-  const paginatedApps = filteredApps.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedApps = filteredApps.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleExport = () => {
     const rows = filteredApps.map((a) => {
@@ -86,7 +92,12 @@ export const ApplicationList: React.FC<ApplicationListProps> = ({
         Payment: a.payment_status,
       };
     });
-    exportToCsv('visa_cases_pipeline_export', rows, 'Visa Cases Pipeline Report');
+    const exported = exportToCsv('visa_cases_pipeline_export', rows, 'Visa Cases Pipeline Report');
+    if (!exported) {
+      addToast('No visa cases available to export.', 'info');
+    } else {
+      addToast(`Exported ${rows.length} visa case(s) to CSV.`, 'success');
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -345,18 +356,18 @@ export const ApplicationList: React.FC<ApplicationListProps> = ({
         {/* Pagination */}
         {totalPages > 1 && (
           <div className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-            <div>Page {currentPage} of {totalPages}</div>
+            <div>Page {safePage} of {totalPages}</div>
             <div className="flex items-center gap-1">
               <button
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage === 1}
+                onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
                 className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft size={14} />
               </button>
               <button
-                disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage === totalPages}
+                onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
                 className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronRight size={14} />

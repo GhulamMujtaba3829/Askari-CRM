@@ -53,7 +53,12 @@ export const FinanceLedger: React.FC = () => {
         'Due Date': formatDate(i.due_date),
       };
     });
-    exportToCsv('visa_invoices_registry', rows, 'Official Invoicing Ledger');
+    const exported = exportToCsv('visa_invoices_registry', rows, 'Official Invoicing Ledger');
+    if (!exported) {
+      addToast('No invoices available to export.', 'info');
+    } else {
+      addToast(`Exported ${rows.length} invoice(s) to CSV.`, 'success');
+    }
   };
 
   const handleConfirmDelete = () => {

@@ -14,11 +14,13 @@ import {
   CheckCircle2,
   DollarSign,
   Eye,
+  FileDown,
 } from 'lucide-react';
 import { DailyEodReportRecord } from '../../types/crm';
 import { db } from '../../lib/database-adapter';
 import { formatCurrency, formatDate, formatDateTime } from '../../lib/date-utils';
 import { exportToCsv, downloadTextFile } from '../../lib/export-utils';
+import { generateDailyCeoPdf } from '../../lib/pdf-report';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -33,6 +35,7 @@ export const DailyCeoReportView: React.FC = () => {
   const [challengesOrPending, setChallengesOrPending] = useState('');
   const [nextDayPlan, setNextDayPlan] = useState('');
   const [deletingReport, setDeletingReport] = useState<DailyEodReportRecord | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const summary = db.getDailySummaryForDate(reportDate);
   const savedReports = db.getDailyReports();
@@ -239,7 +242,59 @@ export const DailyCeoReportView: React.FC = () => {
         'Next Day Plan': '',
       })),
     ];
-    exportToCsv(`ceo_daily_eod_report_${reportDate}`, rows, `CEO Daily EOD Report (${reportDate})`);
+    if (exportToCsv(`ceo_daily_eod_report_${reportDate}`, rows, `CEO Daily EOD Report (${reportDate})`)) {
+      addToast(`Daily CEO CSV exported for ${formatDate(reportDate)}.`, 'success');
+    }
+  };
+
+  const handleDownloadPdf = async (targetDate = reportDate) => {
+    if (isGeneratingPdf) return;
+    setIsGeneratingPdf(true);
+    try {
+      const isCurrent = targetDate === reportDate;
+      const rep = savedReports.find((r) => r.report_date === targetDate) || null;
+      const daySummary = isCurrent ? summary : db.getDailySummaryForDate(targetDate);
+
+      const fileName = await generateDailyCeoPdf({
+        reportDate: targetDate,
+        reportRef: rep?.report_ref || `EOD-${targetDate.replace(/-/g, '')}`,
+        preparedBy:
+          rep?.submitted_by || (isViewer ? 'Ghulam Mujtaba' : currentUser.full_name),
+        submittedTo: isCurrent
+          ? submittedTo.trim() || 'Chief Executive Officer (CEO) — Askari Travels & Tours'
+          : rep?.submitted_to || 'Chief Executive Officer (CEO) — Askari Travels & Tours',
+        status: rep?.ceo_submission_status || 'Ready for Submission',
+        submittedAt: rep?.submitted_at,
+        keyHighlights: isCurrent ? keyHighlights : rep?.key_highlights || '',
+        challengesOrPending: isCurrent ? challengesOrPending : rep?.challenges_or_pending || '',
+        nextDayPlan: isCurrent ? nextDayPlan : rep?.next_day_plan || '',
+        summary: daySummary,
+        existingReport: rep,
+      });
+
+      addToast(`Printable PDF report downloaded: ${fileName}`, 'success');
+    } catch (err) {
+      console.error('PDF generation failed:', err);
+      addToast('Could not generate PDF report. Please try again.', 'error');
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  const handlePrintSheet = () => {
+    try {
+      const isEmbedded = window.self !== window.top;
+      window.print();
+      if (isEmbedded) {
+        addToast(
+          'If your browser blocks Print inside preview mode, use "Download PDF" for a ready-to-print A4 document.',
+          'info'
+        );
+      }
+    } catch {
+      addToast('Direct print was blocked by browser preview. Downloading PDF instead...', 'info');
+      void handleDownloadPdf(reportDate);
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -300,31 +355,46 @@ export const DailyCeoReportView: React.FC = () => {
           </button>
 
           <button
-            onClick={() => handleDownloadTextReport(reportDate)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1670] hover:bg-[#132294] text-white text-xs font-bold shadow-xs transition-colors whitespace-nowrap"
+            type="button"
+            onClick={() => void handleDownloadPdf(reportDate)}
+            disabled={isGeneratingPdf}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1670] hover:bg-[#132294] disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors whitespace-nowrap"
           >
-            <Download size={13} />
-            <span>Download Report</span>
+            <FileDown size={13} />
+            <span>{isGeneratingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
           </button>
 
           <button
+            type="button"
+            onClick={() => handleDownloadTextReport(reportDate)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+          >
+            <Download size={13} />
+            <span>TXT</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportCsv}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
           >
             <Download size={13} />
-            <span>Download CSV</span>
+            <span>CSV</span>
           </button>
 
           <button
-            onClick={() => window.print()}
+            type="button"
+            onClick={handlePrintSheet}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+            title="Print formatted report sheet"
           >
             <Printer size={13} />
-            <span>Print / PDF</span>
+            <span>Print</span>
           </button>
 
           {!isViewer && (
             <button
+              type="button"
               onClick={() => handleSaveOrSubmit('Submitted to CEO')}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-sm shadow-red-600/20 transition-colors whitespace-nowrap"
             >
@@ -762,9 +832,18 @@ export const DailyCeoReportView: React.FC = () => {
                           <Eye size={14} />
                         </button>
                         <button
+                          type="button"
+                          onClick={() => void handleDownloadPdf(rep.report_date)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          title="Download Printable PDF"
+                        >
+                          <FileDown size={14} />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDownloadTextReport(rep.report_date)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-[#0b1670] dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          title="Download report"
+                          title="Download TXT report"
                         >
                           <Download size={14} />
                         </button>

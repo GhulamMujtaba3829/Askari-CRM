@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Lock, Mail, User, Check } from 'lucide-react';
+import { ShieldCheck, Check } from 'lucide-react';
 import { db } from '../../lib/database-adapter';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -15,10 +15,10 @@ export const BootstrapAdminModal: React.FC<BootstrapAdminModalProps> = ({
   onCompleted,
 }) => {
   const { addToast } = useNotification();
-  const [adminName, setAdminName] = useState('Ghulam Mujtaba');
-  const [adminEmail, setAdminEmail] = useState('mujtabaqureshi3829@gmail.com');
-  const [password, setPassword] = useState('14112001');
-  const [confirmPassword, setConfirmPassword] = useState('14112001');
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   if (!isOpen) return null;
 

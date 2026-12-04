@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Check } from 'lucide-react';
 import { InvoiceRecord } from '../../types/crm';
 import { db } from '../../lib/database-adapter';
@@ -20,13 +20,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const applications = db.getApplications();
 
   const todayStr = new Date().toISOString().split('T')[0];
-  const defaultDueStr = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const getDefaultDueStr = () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
   const [clientId, setClientId] = useState(clients[0]?.id || '');
   const [applicationId, setApplicationId] = useState('');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState(150000);
-  const [dueDate, setDueDate] = useState(defaultDueStr);
+  const [dueDate, setDueDate] = useState(getDefaultDueStr);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const latestClients = db.getClients();
+    setClientId((prev) =>
+      latestClients.some((c) => c.id === prev) ? prev : latestClients[0]?.id || ''
+    );
+    setApplicationId('');
+    setDescription('');
+    setAmount(150000);
+    setDueDate(getDefaultDueStr());
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -35,14 +47,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientId || !description.trim() || !amount || !dueDate) {
-      addToast('Please fill all invoice billing fields.', 'error');
+      addToast('Please select a client and fill all invoice billing fields.', 'error');
       return;
     }
 
     const created = db.createInvoice({
       client_id: clientId,
       application_id: applicationId || undefined,
-      description,
+      description: description.trim(),
       total_amount: Number(amount),
       currency: 'PKR',
       status: 'Pending',
@@ -63,7 +75,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           <h3 className="font-bold text-sm text-slate-900 dark:text-white">
             Generate Client Fee Invoice
           </h3>
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600">
+          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
             <X size={16} />
           </button>
         </div>
@@ -74,6 +86,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               Select Client *
             </label>
             <select
+              required
               value={clientId}
               onChange={(e) => {
                 setClientId(e.target.value);
@@ -81,9 +94,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               }}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
             >
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.full_name} ({c.client_ref})</option>
-              ))}
+              {clients.length === 0 ? (
+                <option value="">No registered clients available — register a client first</option>
+              ) : (
+                clients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.full_name} ({c.client_ref})</option>
+                ))
+              )}
             </select>
           </div>
 

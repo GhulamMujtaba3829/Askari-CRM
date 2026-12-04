@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Globe,
   ShieldCheck,
-  Lock,
   ArrowRight,
   Target,
   FolderLock,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 
 const ASKARI_LOGO_URL = '/assets/aistudio/askari_logo_cropped.png';
+const WORLD_MAP_WATERMARK_URL = '/assets/aistudio/images__1__3e77adbf.jpg';
 
 interface WelcomePageProps {
   onGoToLogin: () => void;
@@ -18,44 +18,30 @@ interface WelcomePageProps {
 export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
   return (
     <div className="relative min-h-screen overflow-hidden bg-gradient-to-br from-slate-50 via-blue-50/50 to-rose-50/40 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 text-slate-900 dark:text-slate-100 font-sans flex flex-col transition-colors">
-      {/* Subtle ambient background accents */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+      {/* Subtle ambient background accents & world map watermark */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden flex items-center justify-center">
         <div className="absolute -top-32 -left-32 w-[28rem] h-[28rem] rounded-full bg-blue-200/35 dark:bg-blue-900/15 blur-3xl" />
         <div className="absolute top-1/3 -right-32 w-[26rem] h-[26rem] rounded-full bg-red-200/30 dark:bg-red-900/10 blur-3xl" />
         <div className="absolute -bottom-32 left-1/3 w-[24rem] h-[24rem] rounded-full bg-slate-200/45 dark:bg-slate-800/20 blur-3xl" />
+        <img
+          src={WORLD_MAP_WATERMARK_URL}
+          alt=""
+          className="w-[95vw] max-w-6xl h-auto object-contain select-none opacity-[0.09] mix-blend-multiply contrast-150 brightness-110 dark:invert dark:hue-rotate-180 dark:mix-blend-screen dark:opacity-[0.07]"
+        />
       </div>
 
-      {/* Top Navigation */}
-      <header className="border-b border-slate-200/70 dark:border-slate-800 bg-white/85 dark:bg-slate-950/85 sticky top-0 z-30 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-8">
-          <div className="bg-white rounded-xl px-3 py-1.5 border border-slate-100 dark:border-transparent shrink-0">
+      {/* Hero Section */}
+      <main className="relative z-10 flex-1 flex flex-col justify-center max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
+        <div className="text-center max-w-3xl mx-auto space-y-6">
+          <div className="flex justify-center">
             <img
               src={ASKARI_LOGO_URL}
               alt="Askari Travels & Tours"
               referrerPolicy="no-referrer"
-              className="h-11 sm:h-13 w-auto object-contain block"
+              className="h-20 sm:h-24 w-auto object-contain block select-none"
             />
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <div className="hidden sm:block text-right">
-              <span className="text-xs text-slate-400 block font-medium">Personal CRM</span>
-              <span className="text-xs font-bold text-[#0b1670] dark:text-blue-400">Ghulam Mujtaba</span>
-            </div>
-            <button
-              onClick={onGoToLogin}
-              className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all shadow-md shadow-red-600/20 flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <Lock size={14} />
-              <span>Sign In</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Hero Section */}
-      <main className="relative z-10 flex-1 flex flex-col justify-center max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20">
-        <div className="text-center max-w-3xl mx-auto space-y-6">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/85 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900/60 text-[#0b1670] dark:text-blue-300 text-xs font-semibold shadow-xs">
             <ShieldCheck size={14} />
             <span>Personal Performance · Target Records · Case Management</span>

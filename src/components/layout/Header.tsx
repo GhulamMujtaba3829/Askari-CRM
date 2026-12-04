@@ -86,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
   const currentTabInfo = tabTitles[activeTab] || { title: 'Dashboard', subtitle: '' };
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between transition-colors">
+    <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between transition-colors print:hidden">
       {/* Left title & mobile trigger */}
       <div className="flex items-center gap-3">
         <button
@@ -147,7 +147,7 @@ export const Header: React.FC<HeaderProps> = ({
         {!isViewer && (
           <button
             onClick={onOpenSettings}
-            className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
               isSupabaseConnected
                 ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-300 border-blue-200 dark:border-blue-800'
                 : isSupabasePendingSetup

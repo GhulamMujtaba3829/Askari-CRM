@@ -38,6 +38,7 @@ import {
   clearSupabaseCredentials,
   getSupabaseClient,
   getSupabaseCredentials,
+  SupabaseCredentialSource,
 } from './supabase';
 
 // Local storage keys
@@ -114,6 +115,7 @@ const OPERATIONAL_COLLECTIONS: CrmCollection[] = [
 
 export interface SyncStatus {
   configured: boolean;
+  source: SupabaseCredentialSource;
   tableReady: boolean;
   syncing: boolean;
   lastSyncedAt?: string;
@@ -155,11 +157,13 @@ class DatabaseAdapter {
   private listeners: Array<() => void> = [];
   private syncStatus: SyncStatus = {
     configured: getSupabaseCredentials().isConfigured,
+    source: getSupabaseCredentials().source,
     tableReady: false,
     syncing: false,
   };
   private syncPromise: Promise<boolean> | null = null;
   private pendingWrites = 0;
+  private hasUnsyncedWrites = false;
   private realtimeChannel: RealtimeChannel | null = null;
   private realtimeClientRef: SupabaseClient | null = null;
   private realtimeTimer: number | null = null;
@@ -186,9 +190,11 @@ class DatabaseAdapter {
   }
 
   public getSyncStatus(): SyncStatus {
+    const creds = getSupabaseCredentials();
     return {
       ...this.syncStatus,
-      configured: getSupabaseCredentials().isConfigured,
+      configured: creds.isConfigured,
+      source: creds.source,
     };
   }
 
@@ -198,7 +204,11 @@ class DatabaseAdapter {
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible' && getSupabaseCredentials().isConfigured) {
-        void this.pullFromSupabase();
+        if (this.hasUnsyncedWrites) {
+          void this.initSupabaseSync(true);
+        } else {
+          void this.pullFromSupabase();
+        }
       }
     };
 
@@ -211,9 +221,13 @@ class DatabaseAdapter {
         getSupabaseCredentials().isConfigured &&
         this.pendingWrites === 0
       ) {
-        void this.pullFromSupabase();
+        if (this.hasUnsyncedWrites) {
+          void this.initSupabaseSync(true);
+        } else {
+          void this.pullFromSupabase();
+        }
       }
-    }, 20000);
+    }, 10000);
   }
 
   private setupRealtime(client: SupabaseClient) {
@@ -383,9 +397,11 @@ class DatabaseAdapter {
     }
 
     const client = getSupabaseClient();
+    const creds = getSupabaseCredentials();
     if (!client) {
       this.syncStatus = {
         configured: false,
+        source: creds.source,
         tableReady: false,
         syncing: false,
       };
@@ -396,6 +412,7 @@ class DatabaseAdapter {
     this.syncStatus = {
       ...this.syncStatus,
       configured: true,
+      source: creds.source,
       syncing: true,
       error: undefined,
     };
@@ -408,11 +425,24 @@ class DatabaseAdapter {
           const parsed = this.formatSupabaseError(error);
           this.syncStatus = {
             configured: true,
+            source: creds.source,
             tableReady: parsed.tableReady,
             syncing: false,
             error: parsed.message,
           };
           this.notify();
+          return false;
+        }
+
+        // Prevent overwriting local optimistic mutations if a write started mid-fetch
+        if (!pushMissingLocalOnConnect && this.pendingWrites > 0) {
+          this.syncStatus = {
+            ...this.syncStatus,
+            configured: true,
+            source: creds.source,
+            tableReady: true,
+            syncing: false,
+          };
           return false;
         }
 
@@ -429,6 +459,7 @@ class DatabaseAdapter {
               const parsed = this.formatSupabaseError(upsertErr);
               this.syncStatus = {
                 configured: true,
+                source: creds.source,
                 tableReady: parsed.tableReady,
                 syncing: false,
                 error: parsed.message,
@@ -518,8 +549,10 @@ class DatabaseAdapter {
         }
 
         this.setupRealtime(client);
+        this.hasUnsyncedWrites = false;
         this.syncStatus = {
           configured: true,
+          source: creds.source,
           tableReady: true,
           syncing: false,
           lastSyncedAt: new Date().toISOString(),
@@ -531,6 +564,7 @@ class DatabaseAdapter {
         const message = err instanceof Error ? err.message : 'Failed to sync with Supabase';
         this.syncStatus = {
           configured: true,
+          source: creds.source,
           tableReady: false,
           syncing: false,
           error: message,
@@ -547,6 +581,9 @@ class DatabaseAdapter {
 
   public async pullFromSupabase(): Promise<boolean> {
     if (this.pendingWrites > 0) return false;
+    if (this.hasUnsyncedWrites) {
+      return this.initSupabaseSync(true);
+    }
     return this.initSupabaseSync(false);
   }
 
@@ -565,13 +602,18 @@ class DatabaseAdapter {
     this.realtimeChannel = null;
     this.realtimeClientRef = null;
     clearSupabaseCredentials();
+    const creds = getSupabaseCredentials();
     this.syncStatus = {
-      configured: false,
+      configured: creds.isConfigured,
+      source: creds.source,
       tableReady: false,
       syncing: false,
       lastSyncedAt: undefined,
       error: undefined,
     };
+    if (creds.isConfigured) {
+      void this.initSupabaseSync(false);
+    }
     this.notify();
   }
 
@@ -600,6 +642,7 @@ class DatabaseAdapter {
       try {
         const { error } = await this.upsertRowsChunked(client, rows);
         if (error) {
+          this.hasUnsyncedWrites = true;
           const parsed = this.formatSupabaseError(error);
           this.syncStatus = {
             ...this.syncStatus,
@@ -621,6 +664,7 @@ class DatabaseAdapter {
           }
         }
       } catch (err) {
+        this.hasUnsyncedWrites = true;
         const message = err instanceof Error ? err.message : 'Failed to save to Supabase';
         this.syncStatus = {
           ...this.syncStatus,

@@ -36,26 +36,58 @@ EXCEPTION
   WHEN OTHERS THEN NULL;
 END $$;`;
 
-// Retrieve credentials from environment or runtime settings
-export function getSupabaseCredentials(): { url: string; anonKey: string; isConfigured: boolean } {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export type SupabaseCredentialSource = 'env' | 'local' | 'none';
 
-  const localUrl = typeof window !== 'undefined' ? localStorage.getItem('vcp_supabase_url') || '' : '';
-  const localKey = typeof window !== 'undefined' ? localStorage.getItem('vcp_supabase_key') || '' : '';
-
-  const url = (localUrl || envUrl || '').trim();
-  const anonKey = (localKey || envKey || '').trim();
-
-  const isConfigured = Boolean(
+function isValidSupabasePair(url: string, anonKey: string): boolean {
+  return Boolean(
     url &&
     anonKey &&
     !url.includes('your-project.supabase.co') &&
     !anonKey.includes('your-anon-public-key') &&
     url.startsWith('https://')
   );
+}
 
-  return { url, anonKey, isConfigured };
+// Retrieve credentials from environment or runtime settings
+export function getSupabaseCredentials(): {
+  url: string;
+  anonKey: string;
+  isConfigured: boolean;
+  source: SupabaseCredentialSource;
+} {
+  const envUrl = ((import.meta.env.VITE_SUPABASE_URL as string | undefined) || '').trim();
+  const envKey = ((import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '').trim();
+
+  const localUrl = typeof window !== 'undefined' ? (localStorage.getItem('vcp_supabase_url') || '').trim() : '';
+  const localKey = typeof window !== 'undefined' ? (localStorage.getItem('vcp_supabase_key') || '').trim() : '';
+
+  const localValid = isValidSupabasePair(localUrl, localKey);
+  const envValid = isValidSupabasePair(envUrl, envKey);
+
+  if (localValid) {
+    return {
+      url: localUrl,
+      anonKey: localKey,
+      isConfigured: true,
+      source: envValid && localUrl === envUrl && localKey === envKey ? 'env' : 'local',
+    };
+  }
+
+  if (envValid) {
+    return {
+      url: envUrl,
+      anonKey: envKey,
+      isConfigured: true,
+      source: 'env',
+    };
+  }
+
+  return {
+    url: localUrl || envUrl,
+    anonKey: localKey || envKey,
+    isConfigured: false,
+    source: 'none',
+  };
 }
 
 let cachedClient: SupabaseClient | null = null;

@@ -65,7 +65,8 @@ export const ClientList: React.FC<ClientListProps> = ({
   }, [clients, search, priorityFilter, statusFilter]);
 
   const totalPages = Math.ceil(filteredClients.length / pageSize) || 1;
-  const paginatedClients = filteredClients.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedClients = filteredClients.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleExport = () => {
     const rows = filteredClients.map((c) => ({
@@ -81,7 +82,12 @@ export const ClientList: React.FC<ClientListProps> = ({
       Status: c.status,
       'Registered Date': formatDate(c.created_at),
     }));
-    exportToCsv('visa_clients_export', rows, 'Client Registry Directory');
+    const exported = exportToCsv('visa_clients_export', rows, 'Client Registry Directory');
+    if (!exported) {
+      addToast('No client records available to export.', 'info');
+    } else {
+      addToast(`Exported ${rows.length} client record(s) to CSV.`, 'success');
+    }
   };
 
   const handleConfirmDelete = () => {
@@ -320,19 +326,19 @@ export const ClientList: React.FC<ClientListProps> = ({
         {totalPages > 1 && (
           <div className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
             <div>
-              Page {currentPage} of {totalPages}
+              Page {safePage} of {totalPages}
             </div>
             <div className="flex items-center gap-1">
               <button
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage === 1}
+                onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
                 className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft size={14} />
               </button>
               <button
-                disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage === totalPages}
+                onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
                 className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronRight size={14} />

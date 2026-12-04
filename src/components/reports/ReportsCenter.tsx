@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { BarChart3, Download, Globe, DollarSign, FileCheck2 } from 'lucide-react';
+import { BarChart3, Download, FileDown, Globe, DollarSign, FileCheck2 } from 'lucide-react';
 import { db } from '../../lib/database-adapter';
 import { exportToCsv } from '../../lib/export-utils';
+import { generateAnalyticsPdf } from '../../lib/pdf-report';
 import { formatCurrency, formatDate } from '../../lib/date-utils';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { DailyCeoReportView } from './DailyCeoReportView';
 
 export const ReportsCenter: React.FC = () => {
-  const { can } = useAuth();
+  const { can, currentUser } = useAuth();
   const { addToast } = useNotification();
   const [selectedReport, setSelectedReport] = useState<'daily' | 'pipeline' | 'destinations' | 'financial'>('daily');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const applications = db.getApplications();
   const invoices = db.getInvoices();
@@ -34,7 +36,11 @@ export const ReportsCenter: React.FC = () => {
           'Target Date': formatDate(a.target_submission_date),
         };
       });
-      exportToCsv('visa_pipeline_report', rows, 'Visa Pipeline Operations Audit');
+      if (!exportToCsv('visa_pipeline_report', rows, 'Visa Pipeline Operations Audit')) {
+        addToast('No visa pipeline records available to export.', 'info');
+      } else {
+        addToast('Visa pipeline report exported to CSV.', 'success');
+      }
     } else if (selectedReport === 'destinations') {
       const destSummary: Record<string, { total: number; approved: number; refused: number }> = {};
       applications.forEach((a) => {
@@ -52,7 +58,11 @@ export const ReportsCenter: React.FC = () => {
         Refused: d.refused,
         'Success Rate': d.total > 0 ? `${Math.round((d.approved / d.total) * 100)}%` : '0%',
       }));
-      exportToCsv('visa_destination_analytics', rows, 'Destination Performance Analysis');
+      if (!exportToCsv('visa_destination_analytics', rows, 'Destination Performance Analysis')) {
+        addToast('No destination analytics available to export.', 'info');
+      } else {
+        addToast('Destination analytics exported to CSV.', 'success');
+      }
     } else if (selectedReport === 'financial') {
       const rows = invoices.map((i) => {
         const client = db.getClientById(i.client_id);
@@ -67,36 +77,70 @@ export const ReportsCenter: React.FC = () => {
           'Due Date': formatDate(i.due_date),
         };
       });
-      exportToCsv('visa_financial_ledger_report', rows, 'Financial Accounts & Billing Audit');
+      if (!exportToCsv('visa_financial_ledger_report', rows, 'Financial Accounts & Billing Audit')) {
+        addToast('No financial records available to export.', 'info');
+      } else {
+        addToast('Financial ledger report exported to CSV.', 'success');
+      }
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (selectedReport === 'daily' || isExportingPdf) return;
+    if (!can('export_reports')) {
+      addToast('You do not have permission to export compliance reports.', 'error');
+      return;
+    }
+    setIsExportingPdf(true);
+    try {
+      const fileName = await generateAnalyticsPdf(selectedReport, currentUser.full_name);
+      addToast(`Printable PDF downloaded: ${fileName}`, 'success');
+    } catch (err) {
+      console.error('Analytics PDF export failed:', err);
+      addToast('Failed to generate PDF report.', 'error');
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
   return (
     <div className="space-y-4">
       {/* Top Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 print:hidden">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
             Operational Reporting & Data Export Center
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Generate auditable analytical breakdowns and export CSV datasets
+            Generate printable PDF reports, auditable breakdowns, and CSV datasets
           </p>
         </div>
 
         {selectedReport !== 'daily' && (
-          <button
-            onClick={handleExportCurrent}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white transition-colors shadow-xs"
-          >
-            <Download size={14} />
-            <span>Export Current Report (CSV)</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleExportPdf()}
+              disabled={isExportingPdf}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0b1670] hover:bg-[#132294] disabled:opacity-60 text-white transition-colors shadow-xs"
+            >
+              <FileDown size={14} />
+              <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCurrent}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white transition-colors shadow-xs"
+            >
+              <Download size={14} />
+              <span>Export CSV</span>
+            </button>
+          </div>
         )}
       </div>
 
       {/* Report Type Selector Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 print:hidden">
         {[
           { id: 'daily', label: 'Daily CEO Report (EOD)', icon: FileCheck2 },
           { id: 'pipeline', label: 'Pipeline Operations', icon: BarChart3 },
@@ -188,12 +232,11 @@ export const ReportsCenter: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  db.getSettings().configured_destinations.map((d) => {
+                  Array.from(new Set(applications.map((a) => a.destination_country))).map((d) => {
                     const cases = applications.filter((a) => a.destination_country === d);
                     const approved = cases.filter((a) => a.decision_outcome === 'Approved').length;
                     const refused = cases.filter((a) => a.decision_outcome === 'Refused').length;
                     const active = cases.filter((a) => !['Approved', 'Refused', 'Closed'].includes(a.current_stage)).length;
-                    if (cases.length === 0) return null;
                     return (
                       <tr key={d} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-white">{d}</td>

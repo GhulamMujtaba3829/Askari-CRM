@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Database,
   Building,
@@ -71,9 +71,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
     message: string;
   } | null>(null);
 
+  const prevSyncedAtRef = useRef<string | undefined>(db.getSyncStatus().lastSyncedAt);
+
   useEffect(() => {
     const unsub = db.subscribe(() => {
-      setSyncStatus(db.getSyncStatus());
+      const nextStatus = db.getSyncStatus();
+      setSyncStatus(nextStatus);
+
+      if (nextStatus.lastSyncedAt && nextStatus.lastSyncedAt !== prevSyncedAtRef.current) {
+        prevSyncedAtRef.current = nextStatus.lastSyncedAt;
+        const latestSettings = db.getSettings();
+        setCompanyName(latestSettings.company_name);
+        setContactEmail(latestSettings.contact_email);
+        setPhone(latestSettings.phone);
+        setAddress(latestSettings.address);
+        setCurrency(latestSettings.default_currency);
+        setDestinations(latestSettings.configured_destinations);
+        setCategories(latestSettings.configured_categories);
+
+        const latestViewer = db.getProfiles().find((p) => p.role === 'viewer');
+        if (latestViewer) {
+          setViewerName(latestViewer.full_name || 'CEO / Dashboard Viewer');
+          setViewerEmail(latestViewer.email || 'viewer@askari.pk');
+          setViewerPassword(latestViewer.password || '');
+          setViewerActive(latestViewer.is_active);
+        }
+      }
     });
     return unsub;
   }, []);
@@ -461,8 +484,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
                     `Last synced with Supabase at ${new Date(syncStatus.lastSyncedAt!).toLocaleTimeString()}`}
                 </div>
                 {syncStatus.configured && syncStatus.tableReady && !syncStatus.error && (
-                  <div className="text-[11px] opacity-80">
-                    For automatic sync on new browsers/devices without re-entering keys, also set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment variables.
+                  <div className="text-[11px] opacity-85">
+                    {syncStatus.source === 'env'
+                      ? 'Active via Environment Variables (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) — all browsers & devices sync automatically.'
+                      : 'Active in this browser only. To auto-sync new browsers/devices without entering keys, add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to .env or hosting Environment Variables.'}
                   </div>
                 )}
               </div>

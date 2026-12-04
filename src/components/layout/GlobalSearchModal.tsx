@@ -22,10 +22,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        // Toggle open if closed
-      }
       if (e.key === 'Escape' && isOpen) {
         onClose();
       }
@@ -35,7 +31,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   }, [isOpen, onClose]);
 
   const results = useMemo(() => {
-    if (!query.trim()) return { inquiries: [], clients: [], apps: [], tasks: [], invoices: [] };
+    if (!isOpen || !query.trim()) return { inquiries: [], clients: [], apps: [], tasks: [], invoices: [] };
     const q = query.toLowerCase().trim();
 
     const inquiries = db.getInquiries().filter(
@@ -76,7 +72,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     ).slice(0, 5);
 
     return { inquiries, clients, apps, tasks, invoices };
-  }, [query]);
+  }, [query, isOpen]);
 
   if (!isOpen) return null;
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Check } from 'lucide-react';
 import { PaymentRecord, InvoiceRecord } from '../../types/crm';
 import { db } from '../../lib/database-adapter';
@@ -27,21 +27,34 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [transactionRef, setTransactionRef] = useState('');
   const [notes, setNotes] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const unpaid = db.getInvoices().filter((i) => i.status !== 'Paid');
+    const nextInvoice = invoiceToPay || unpaid.find((i) => i.id === selectedInvoiceId) || unpaid[0];
+    setSelectedInvoiceId(nextInvoice?.id || '');
+    setAmount(nextInvoice ? Math.max(0, nextInvoice.total_amount - nextInvoice.paid_amount) : 0);
+    setTransactionRef('');
+    setNotes('');
+  }, [isOpen, invoiceToPay]);
+
   const targetInvoice = invoiceToPay || invoices.find((i) => i.id === selectedInvoiceId);
   const outstanding = targetInvoice ? Math.max(0, targetInvoice.total_amount - targetInvoice.paid_amount) : 0;
 
-  React.useEffect(() => {
+  useEffect(() => {
+    if (!isOpen) return;
     if (targetInvoice) {
-      setAmount(targetInvoice.total_amount - targetInvoice.paid_amount);
+      setAmount(Math.max(0, targetInvoice.total_amount - targetInvoice.paid_amount));
+    } else {
+      setAmount(0);
     }
-  }, [selectedInvoiceId, invoiceToPay]);
+  }, [selectedInvoiceId, invoiceToPay, isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetInvoice || amount <= 0) {
-      addToast('Please enter a valid payment collection amount.', 'error');
+      addToast('Please select an unpaid invoice and enter a valid payment amount.', 'error');
       return;
     }
 
@@ -50,9 +63,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       client_id: targetInvoice.client_id,
       amount: Number(amount),
       payment_method: paymentMethod,
-      transaction_ref: transactionRef,
+      transaction_ref: transactionRef.trim(),
       payment_date: new Date().toISOString(),
-      notes,
+      notes: notes.trim(),
     });
 
     addToast(`Payment of ${formatCurrency(amount)} recorded successfully!`, 'success');
@@ -69,7 +82,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <h3 className="font-bold text-sm text-slate-900 dark:text-white">
             Record Fee Payment Receipt
           </h3>
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600">
+          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
             <X size={16} />
           </button>
         </div>
@@ -81,15 +94,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 Select Outstanding Invoice *
               </label>
               <select
+                required
                 value={selectedInvoiceId}
                 onChange={(e) => setSelectedInvoiceId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
               >
-                {invoices.map((inv) => (
-                  <option key={inv.id} value={inv.id}>
-                    {inv.invoice_ref} — {inv.description} (Due: {formatCurrency(inv.total_amount - inv.paid_amount)})
-                  </option>
-                ))}
+                {invoices.length === 0 ? (
+                  <option value="">No unpaid invoices available — issue an invoice first</option>
+                ) : (
+                  invoices.map((inv) => (
+                    <option key={inv.id} value={inv.id}>
+                      {inv.invoice_ref} — {inv.description} (Due: {formatCurrency(inv.total_amount - inv.paid_amount)})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           )}

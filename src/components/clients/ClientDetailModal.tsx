@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   User,
@@ -45,6 +45,11 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'applications' | 'documents' | 'tasks' | 'finance' | 'notes'>('overview');
   const [confirmTarget, setConfirmTarget] = useState<ConfirmDeleteTarget>(null);
   const { addToast } = useNotification();
+
+  useEffect(() => {
+    setActiveTab('overview');
+    setConfirmTarget(null);
+  }, [isOpen, client?.id]);
 
   if (!isOpen || !client) return null;
 

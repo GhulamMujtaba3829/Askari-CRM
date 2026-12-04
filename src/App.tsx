@@ -38,6 +38,7 @@ import { AuditLogViewer } from './components/audit/AuditLogViewer';
 import { SettingsView } from './components/settings/SettingsView';
 import { db } from './lib/database-adapter';
 import { ClientRecord } from './types/crm';
+import { AlertTriangle, Database } from 'lucide-react';
 
 const MainPortal: React.FC = () => {
   const { isAuthenticated, isViewer } = useAuth();
@@ -89,10 +90,14 @@ const MainPortal: React.FC = () => {
     if (isViewer && tab !== 'overview' && tab !== 'daily_report') {
       return;
     }
+    if (tab !== 'applications') {
+      setFilterDestination(undefined);
+    }
     setActiveTab(tab);
   };
 
   const settings = db.getSettings();
+  const syncStatus = db.getSyncStatus();
 
   if (!isAuthenticated) {
     if (authView === 'login') {
@@ -115,7 +120,7 @@ const MainPortal: React.FC = () => {
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col transition-all duration-300 ease-in-out ${
+        className={`flex-1 flex flex-col transition-all duration-300 ease-in-out print:pl-0 ${
           collapsed ? 'lg:pl-20' : 'lg:pl-68'
         }`}
       >
@@ -141,7 +146,28 @@ const MainPortal: React.FC = () => {
         />
 
         {/* Dynamic Page Views */}
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto space-y-6 print:p-0 print:max-w-none">
+          {!isViewer && syncStatus.configured && !syncStatus.syncing && (!syncStatus.tableReady || syncStatus.error) && activeTab !== 'settings' && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200 print:hidden">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">Supabase Cloud Sync Setup Incomplete</div>
+                  <div className="text-[11px] opacity-90 mt-0.5">
+                    {syncStatus.error || 'Run the Supabase SQL Setup Script in Supabase SQL Editor so data syncs across all browsers.'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNavigateTab('settings')}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1.5 shrink-0 self-start sm:self-center"
+              >
+                <Database size={14} />
+                <span>Fix in Settings</span>
+              </button>
+            </div>
+          )}
           {activeTab === 'overview' && (
             <div className="space-y-6">
               <OverviewRemindersWidget
@@ -219,7 +245,7 @@ const MainPortal: React.FC = () => {
         </main>
 
         {/* Footer */}
-        <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 py-4 px-6 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 py-4 px-6 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 print:hidden">
           <div className="flex items-center gap-2">
             <span className="font-bold text-slate-800 dark:text-slate-200">
               {settings.company_name}

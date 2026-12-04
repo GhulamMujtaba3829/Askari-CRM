@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Upload, Check } from 'lucide-react';
 import { DocumentRecord } from '../../types/crm';
 import { db } from '../../lib/database-adapter';
@@ -38,6 +38,17 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [expiryDate, setExpiryDate] = useState('');
   const [fileSize] = useState(1024 * 1024 * 2.4);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const latestClients = db.getClients();
+    setClientId((prev) =>
+      latestClients.some((c) => c.id === prev) ? prev : latestClients[0]?.id || ''
+    );
+    setApplicationId('');
+    setDocName('');
+    setExpiryDate('');
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -97,11 +108,15 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               }}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
             >
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.full_name} ({c.client_ref})
-                </option>
-              ))}
+              {clients.length === 0 ? (
+                <option value="">No registered clients available — register a client first</option>
+              ) : (
+                clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_name} ({c.client_ref})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

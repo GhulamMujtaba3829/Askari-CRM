@@ -3,8 +3,10 @@ import { Search, Filter, Download } from 'lucide-react';
 import { db } from '../../lib/database-adapter';
 import { formatDateTime } from '../../lib/date-utils';
 import { exportToCsv } from '../../lib/export-utils';
+import { useNotification } from '../../context/NotificationContext';
 
 export const AuditLogViewer: React.FC = () => {
+  const { addToast } = useNotification();
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('all');
   const auditLogs = db.getAuditLogs();
@@ -35,7 +37,12 @@ export const AuditLogViewer: React.FC = () => {
       Timestamp: formatDateTime(l.created_at),
       Metadata: l.metadata ? JSON.stringify(l.metadata) : '',
     }));
-    exportToCsv('visa_audit_security_trail', rows, 'Official Security Audit Log');
+    const exported = exportToCsv('visa_audit_security_trail', rows, 'Official Security Audit Log');
+    if (!exported) {
+      addToast('No audit records available to export.', 'info');
+    } else {
+      addToast(`Exported ${rows.length} audit log record(s) to CSV.`, 'success');
+    }
   };
 
   return (
@@ -76,10 +83,10 @@ export const AuditLogViewer: React.FC = () => {
             <option value="all">All Security Events</option>
             <option value="CREATED">Creation Events</option>
             <option value="DELETED">Deletion Events</option>
-            <option value="STAGE_CHANGED">Stage & Status Changes</option>
-            <option value="PAYMENT">Payment & Financial Actions</option>
+            <option value="STAGE_CHANGED">Stage &amp; Status Changes</option>
+            <option value="PAYMENT">Payment &amp; Financial Actions</option>
             <option value="DOCUMENT">Document Vault Actions</option>
-            <option value="BOOTSTRAP">System & Setup Events</option>
+            <option value="BOOTSTRAP">System &amp; Setup Events</option>
           </select>
           <div className="ml-auto text-[11px] text-slate-400 tabular-nums">
             {filteredLogs.length} verified audit records
@@ -102,29 +109,37 @@ export const AuditLogViewer: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredLogs.map((log) => (
-                <tr key={log.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 font-mono text-[11px]">
-                  <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
-                    {formatDateTime(log.created_at)}
-                  </td>
-                  <td className="py-3 px-4 font-bold text-red-600 dark:text-red-400">
-                    {log.action}
-                  </td>
-                  <td className="py-3 px-4 font-sans font-medium text-slate-900 dark:text-white">
-                    {log.actor_name}
-                    <div className="text-[10px] text-slate-400 font-mono">{log.actor_email}</div>
-                  </td>
-                  <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
-                    {log.resource_type} {log.resource_id ? `(${log.resource_id})` : ''}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-[10px] text-slate-500 max-w-xs truncate">
-                    {log.metadata ? JSON.stringify(log.metadata) : '—'}
-                  </td>
-                  <td className="py-3 px-4 text-slate-400 text-[10px]">
-                    {log.ip_address || '192.168.1.1'}
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-slate-400">
+                    No audit records match the selected filters.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 font-mono text-[11px]">
+                    <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
+                      {formatDateTime(log.created_at)}
+                    </td>
+                    <td className="py-3 px-4 font-bold text-red-600 dark:text-red-400">
+                      {log.action}
+                    </td>
+                    <td className="py-3 px-4 font-sans font-medium text-slate-900 dark:text-white">
+                      {log.actor_name}
+                      <div className="text-[10px] text-slate-400 font-mono">{log.actor_email}</div>
+                    </td>
+                    <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
+                      {log.resource_type} {log.resource_id ? `(${log.resource_id})` : ''}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[10px] text-slate-500 max-w-xs truncate">
+                      {log.metadata ? JSON.stringify(log.metadata) : '—'}
+                    </td>
+                    <td className="py-3 px-4 text-slate-400 text-[10px]">
+                      {log.ip_address || '192.168.1.1'}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

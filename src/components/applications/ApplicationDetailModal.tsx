@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   FileText,
@@ -51,6 +51,13 @@ export const ApplicationDetailModal: React.FC<ApplicationDetailModalProps> = ({
   const [newStage, setNewStage] = useState<CaseStage>('Consultation');
   const [stageNote, setStageNote] = useState('');
   const [confirmDeleteCase, setConfirmDeleteCase] = useState(false);
+
+  useEffect(() => {
+    setActiveTab('overview');
+    setIsChangingStage(false);
+    setStageNote('');
+    setConfirmDeleteCase(false);
+  }, [isOpen, application?.id]);
 
   if (!isOpen || !application) return null;
 

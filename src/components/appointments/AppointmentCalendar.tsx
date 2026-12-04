@@ -309,13 +309,18 @@ export const AppointmentCalendar: React.FC = () => {
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Client Dossier *</label>
                   <select
+                    required
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-red-600"
                   >
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>{c.full_name}</option>
-                    ))}
+                    {clients.length === 0 ? (
+                      <option value="">No registered clients available — register a client first</option>
+                    ) : (
+                      clients.map((c) => (
+                        <option key={c.id} value={c.id}>{c.full_name}</option>
+                      ))
+                    )}
                   </select>
                 </div>
 
