@@ -17,9 +17,16 @@ interface WelcomePageProps {
 
 export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans flex flex-col transition-colors">
+    <div className="relative min-h-screen overflow-hidden bg-gradient-to-br from-slate-50 via-blue-50/50 to-rose-50/40 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 text-slate-900 dark:text-slate-100 font-sans flex flex-col transition-colors">
+      {/* Subtle ambient background accents */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -top-32 -left-32 w-[28rem] h-[28rem] rounded-full bg-blue-200/35 dark:bg-blue-900/15 blur-3xl" />
+        <div className="absolute top-1/3 -right-32 w-[26rem] h-[26rem] rounded-full bg-red-200/30 dark:bg-red-900/10 blur-3xl" />
+        <div className="absolute -bottom-32 left-1/3 w-[24rem] h-[24rem] rounded-full bg-slate-200/45 dark:bg-slate-800/20 blur-3xl" />
+      </div>
+
       {/* Top Navigation */}
-      <header className="border-b border-slate-100 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 sticky top-0 z-30 backdrop-blur-md">
+      <header className="border-b border-slate-200/70 dark:border-slate-800 bg-white/85 dark:bg-slate-950/85 sticky top-0 z-30 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-8">
           <div className="bg-white rounded-xl px-3 py-1.5 border border-slate-100 dark:border-transparent shrink-0">
             <img
@@ -47,9 +54,9 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
       </header>
 
       {/* Hero Section */}
-      <main className="flex-1 flex flex-col justify-center max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20">
+      <main className="relative z-10 flex-1 flex flex-col justify-center max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20">
         <div className="text-center max-w-3xl mx-auto space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900/60 text-[#0b1670] dark:text-blue-300 text-xs font-semibold">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/85 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900/60 text-[#0b1670] dark:text-blue-300 text-xs font-semibold shadow-xs">
             <ShieldCheck size={14} />
             <span>Personal Performance · Target Records · Case Management</span>
           </div>
@@ -76,7 +83,7 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
 
         {/* Feature Highlights Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mt-16 lg:mt-20">
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-[#0b1670] dark:hover:border-blue-600 transition-all space-y-3">
+          <div className="p-6 rounded-2xl bg-white/90 dark:bg-slate-900 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-[#0b1670] dark:hover:border-blue-600 transition-all space-y-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#0b1670] dark:text-blue-400 flex items-center justify-center font-bold">
               <Target size={20} />
             </div>
@@ -86,7 +93,7 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
             </p>
           </div>
 
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-red-300 dark:hover:border-red-800 transition-all space-y-3">
+          <div className="p-6 rounded-2xl bg-white/90 dark:bg-slate-900 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-red-300 dark:hover:border-red-800 transition-all space-y-3">
             <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-red-600 flex items-center justify-center font-bold">
               <Globe size={20} />
             </div>
@@ -96,7 +103,7 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
             </p>
           </div>
 
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-[#0b1670] dark:hover:border-blue-600 transition-all space-y-3">
+          <div className="p-6 rounded-2xl bg-white/90 dark:bg-slate-900 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-[#0b1670] dark:hover:border-blue-600 transition-all space-y-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#0b1670] dark:text-blue-400 flex items-center justify-center font-bold">
               <BellRing size={20} />
             </div>
@@ -106,7 +113,7 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
             </p>
           </div>
 
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-red-300 dark:hover:border-red-800 transition-all space-y-3">
+          <div className="p-6 rounded-2xl bg-white/90 dark:bg-slate-900 backdrop-blur-xs border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-red-300 dark:hover:border-red-800 transition-all space-y-3">
             <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-red-600 flex items-center justify-center font-bold">
               <FolderLock size={20} />
             </div>
@@ -119,7 +126,7 @@ export const WelcomePage: React.FC<WelcomePageProps> = ({ onGoToLogin }) => {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 py-6">
+      <footer className="relative z-10 border-t border-slate-200/70 dark:border-slate-800 bg-white/75 dark:bg-slate-900/50 backdrop-blur-xs py-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <div>
             <span className="font-semibold text-[#0b1670] dark:text-blue-400">Askari Travels &amp; Tours</span>

@@ -24,8 +24,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToWelcome }) => {
   const ownerProfile = profiles.find((p) => p.role === 'master_admin');
   const viewerProfile = profiles.find((p) => p.role === 'viewer');
 
-  const [email, setEmail] = useState(ownerProfile?.email || 'mujtabaqureshi3829@gmail.com');
-  const [password, setPassword] = useState(ownerProfile?.password === '14112001' ? '14112001' : '');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
@@ -43,15 +43,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToWelcome }) => {
   };
 
   const handleFillOwner = () => {
-    setEmail(ownerProfile?.email || 'mujtabaqureshi3829@gmail.com');
-    setPassword(ownerProfile?.password === '14112001' ? '14112001' : '');
+    setEmail(ownerProfile?.email || '');
+    setPassword('');
     setErrorMsg('');
   };
 
   const handleFillViewer = () => {
     if (!viewerProfile) return;
     setEmail(viewerProfile.email);
-    setPassword(viewerProfile.password === 'askari2026' ? 'askari2026' : '');
+    setPassword('');
     setErrorMsg('');
   };
 
@@ -164,7 +164,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToWelcome }) => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="mujtabaqureshi3829@gmail.com"
+                  placeholder="Enter your email address"
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium placeholder-slate-400 focus:outline-none focus:border-[#0b1670] focus:ring-2 focus:ring-[#0b1670]/10 transition-all shadow-xs"
                 />
               </div>

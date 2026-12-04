@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Database,
   Building,
@@ -11,9 +11,17 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Copy,
+  Check,
+  Unplug,
 } from 'lucide-react';
 import { db } from '../../lib/database-adapter';
-import { testSupabaseConnection, getSupabaseCredentials } from '../../lib/supabase';
+import {
+  CRM_SYNC_SQL,
+  getSupabaseCredentials,
+  saveSupabaseCredentials,
+  testSupabaseConnection,
+} from '../../lib/supabase';
 import { useNotification } from '../../context/NotificationContext';
 
 interface SettingsViewProps {
@@ -53,9 +61,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
   const [supabaseUrl, setSupabaseUrl] = useState(creds.url);
   const [supabaseKey, setSupabaseKey] = useState(creds.anonKey);
   const [isTesting, setIsTesting] = useState(false);
-  const [connectionResult, setConnectionResult] = useState<{ success: boolean; message: string } | null>(
-    creds.isConfigured ? { success: true, message: 'Connected to live Supabase PostgreSQL instance' } : null
-  );
+  const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [showSqlBox, setShowSqlBox] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(() => db.getSyncStatus());
+  const [connectionResult, setConnectionResult] = useState<{
+    success: boolean;
+    tableReady?: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const unsub = db.subscribe(() => {
+      setSyncStatus(db.getSyncStatus());
+    });
+    return unsub;
+  }, []);
 
   const handleSaveViewerAccount = (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,20 +151,96 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
   };
 
   const handleTestAndSaveSupabase = async () => {
+    const cleanUrl = supabaseUrl.trim();
+    const cleanKey = supabaseKey.trim();
     setIsTesting(true);
     setConnectionResult(null);
 
-    const res = await testSupabaseConnection(supabaseUrl.trim(), supabaseKey.trim());
-    setIsTesting(false);
+    const res = await testSupabaseConnection(cleanUrl, cleanKey);
 
     if (res.success) {
-      localStorage.setItem('vcp_supabase_url', supabaseUrl.trim());
-      localStorage.setItem('vcp_supabase_key', supabaseKey.trim());
-      setConnectionResult({ success: true, message: 'Connection verified! Supabase is fully reachable.' });
-      addToast('Supabase configuration saved & verified successfully!', 'success');
+      saveSupabaseCredentials(cleanUrl, cleanKey);
+      if (res.tableReady) {
+        const synced = await db.initSupabaseSync(true);
+        setIsTesting(false);
+        if (synced) {
+          setConnectionResult({
+            success: true,
+            tableReady: true,
+            message: 'Supabase connected and all CRM data synced across cloud & browser!',
+          });
+          addToast('Supabase connected and CRM records synced successfully!', 'success');
+        } else {
+          const latestErr = db.getSyncStatus().error;
+          setConnectionResult({
+            success: false,
+            tableReady: false,
+            message: latestErr || 'Connected, but initial sync encountered an error.',
+          });
+          addToast(latestErr || 'Initial sync failed.', 'error');
+        }
+      } else {
+        setIsTesting(false);
+        setShowSqlBox(true);
+        setConnectionResult({
+          success: false,
+          tableReady: false,
+          message:
+            res.error ||
+            'Supabase URL & key saved, but crm_records table setup is required in Supabase SQL Editor.',
+        });
+        addToast('Run the SQL Setup Script in Supabase SQL Editor, then click Sync Now.', 'info');
+      }
     } else {
-      setConnectionResult({ success: false, message: res.error || 'Failed to connect to Supabase.' });
-      addToast('Connection failed. Please check your Supabase URL and Key.', 'error');
+      setIsTesting(false);
+      setConnectionResult({
+        success: false,
+        tableReady: false,
+        message: res.error || 'Failed to connect to Supabase.',
+      });
+      addToast(res.error || 'Connection failed. Please check your Supabase URL and Key.', 'error');
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setIsSyncingNow(true);
+    const ok = await db.syncNow();
+    setIsSyncingNow(false);
+    const status = db.getSyncStatus();
+    if (ok) {
+      setConnectionResult({
+        success: true,
+        tableReady: true,
+        message: 'Two-way sync with Supabase completed successfully!',
+      });
+      addToast('Synced with Supabase successfully!', 'success');
+    } else {
+      if (!status.tableReady) setShowSqlBox(true);
+      setConnectionResult({
+        success: false,
+        tableReady: status.tableReady,
+        message: status.error || 'Sync failed. Please verify your Supabase table setup.',
+      });
+      addToast(status.error || 'Sync failed.', 'error');
+    }
+  };
+
+  const handleDisconnectSupabase = () => {
+    db.disconnectSupabase();
+    setSupabaseUrl('');
+    setSupabaseKey('');
+    setConnectionResult(null);
+    addToast('Disconnected from Supabase. Local storage mode active.', 'info');
+  };
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(CRM_SYNC_SQL);
+      setCopiedSql(true);
+      addToast('Supabase SQL setup script copied to clipboard!', 'success');
+      setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      addToast('Unable to copy automatically — please select and copy the SQL text.', 'info');
     }
   };
 
@@ -282,26 +379,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
 
       {/* 2. Supabase Cloud Database Configuration */}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4 text-xs">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-400">
               <Database size={18} />
             </div>
             <div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                Supabase PostgreSQL & Cloud Sync
+                Supabase PostgreSQL &amp; Cloud Sync
               </h3>
               <p className="text-[11px] text-slate-500">
-                Optional connection parameters to your Supabase PostgreSQL project
+                Real-time multi-browser &amp; multi-device sync using Supabase PostgreSQL
               </p>
             </div>
           </div>
-          <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] border ${
-            connectionResult?.success
-              ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-300 border-blue-200 dark:border-blue-800'
-              : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50'
-          }`}>
-            {connectionResult?.success ? 'Supabase Connected' : 'Local Storage Active'}
+          <span
+            className={`px-2.5 py-1 rounded-full font-bold text-[11px] border self-start sm:self-center ${
+              syncStatus.configured && syncStatus.tableReady && !syncStatus.error
+                ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                : syncStatus.configured
+                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50'
+            }`}
+          >
+            {syncStatus.configured && syncStatus.tableReady && !syncStatus.error
+              ? 'Supabase Live Sync Active'
+              : syncStatus.configured
+              ? 'Table Setup Required'
+              : 'Local Storage Only'}
           </span>
         </div>
 
@@ -332,30 +437,107 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenChangePassword
             />
           </div>
 
-          {connectionResult && (
-            <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
-              connectionResult.success
-                ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-[#0b1670] dark:text-blue-300'
-                : 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-300'
-            }`}>
-              {connectionResult.success ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-              <span>{connectionResult.message}</span>
+          {(connectionResult || syncStatus.error || syncStatus.lastSyncedAt) && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                connectionResult
+                  ? connectionResult.success
+                    ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-[#0b1670] dark:text-blue-300'
+                    : 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-300'
+                  : syncStatus.error
+                  ? 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-300'
+                  : 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-[#0b1670] dark:text-blue-300'
+              }`}
+            >
+              {connectionResult?.success || (!connectionResult && !syncStatus.error) ? (
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle size={16} className="shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                <div>
+                  {connectionResult?.message ||
+                    syncStatus.error ||
+                    `Last synced with Supabase at ${new Date(syncStatus.lastSyncedAt!).toLocaleTimeString()}`}
+                </div>
+                {syncStatus.configured && syncStatus.tableReady && !syncStatus.error && (
+                  <div className="text-[11px] opacity-80">
+                    For automatic sync on new browsers/devices without re-entering keys, also set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment variables.
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-[11px] text-slate-400">
-              Migrations file ready at <code className="text-red-600 dark:text-red-400">/supabase/migrations/20261013000000_init_schema.sql</code>
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <button
-              onClick={handleTestAndSaveSupabase}
-              disabled={isTesting || !supabaseUrl || !supabaseKey}
-              className="px-4 py-2 rounded-xl bg-[#0b1670] hover:bg-[#132294] text-white font-bold transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-xs"
+              type="button"
+              onClick={() => setShowSqlBox((prev) => !prev)}
+              className="text-[11px] font-semibold text-[#0b1670] dark:text-blue-400 hover:underline"
             >
-              {isTesting ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
-              <span>{isTesting ? 'Verifying...' : 'Save & Test Supabase'}</span>
+              {showSqlBox ? 'Hide SQL Setup Script' : 'Show Supabase SQL Setup Script'}
             </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {syncStatus.configured && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDisconnectSupabase}
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold flex items-center gap-1.5"
+                  >
+                    <Unplug size={13} />
+                    <span>Disconnect</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSyncNow}
+                    disabled={isSyncingNow || syncStatus.syncing}
+                    className="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} className={isSyncingNow || syncStatus.syncing ? 'animate-spin' : ''} />
+                    <span>{isSyncingNow || syncStatus.syncing ? 'Syncing...' : 'Sync Now'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={handleTestAndSaveSupabase}
+                disabled={isTesting || !supabaseUrl || !supabaseKey}
+                className="px-4 py-2 rounded-xl bg-[#0b1670] hover:bg-[#132294] text-white font-bold transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-xs"
+              >
+                {isTesting ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
+                <span>{isTesting ? 'Connecting...' : 'Save & Connect Supabase'}</span>
+              </button>
+            </div>
           </div>
+
+          {showSqlBox && (
+            <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200">
+                    Supabase SQL Setup Script (Run once in Supabase Dashboard → SQL Editor)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Creates <code className="text-red-600 dark:text-red-400">public.crm_records</code> and enables real-time sync across all browsers.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopySql}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedSql ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
+                </button>
+              </div>
+              <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto leading-relaxed">
+                {CRM_SYNC_SQL}
+              </pre>
+            </div>
+          )}
         </div>
       </div>
 

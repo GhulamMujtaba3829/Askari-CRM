@@ -14,7 +14,6 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useNotification } from '../../context/NotificationContext';
-import { getSupabaseCredentials } from '../../lib/supabase';
 import { db } from '../../lib/database-adapter';
 import { NavTab } from './Sidebar';
 
@@ -48,7 +47,9 @@ export const Header: React.FC<HeaderProps> = ({
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
 
-  const { isConfigured } = getSupabaseCredentials();
+  const syncStatus = db.getSyncStatus();
+  const isSupabaseConnected = syncStatus.configured && syncStatus.tableReady && !syncStatus.error;
+  const isSupabasePendingSetup = syncStatus.configured && !isSupabaseConnected;
 
   const now = new Date();
   const tasksWithReminders = db.getTasks().filter(
@@ -147,14 +148,37 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onOpenSettings}
             className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
-              isConfigured
+              isSupabaseConnected
                 ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0b1670] dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                : isSupabasePendingSetup
+                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
-            title={isConfigured ? 'Connected to live Supabase project' : 'Configure Supabase & System Settings'}
+            title={
+              isSupabaseConnected
+                ? 'Live Supabase cloud sync active'
+                : isSupabasePendingSetup
+                ? syncStatus.error || 'Supabase table setup required'
+                : 'Configure Supabase & System Settings'
+            }
           >
-            <Database size={12} className={isConfigured ? 'text-[#0b1670] dark:text-blue-400' : 'text-slate-500'} />
-            <span>{isConfigured ? 'Supabase Live' : 'Local Store'}</span>
+            <Database
+              size={12}
+              className={
+                isSupabaseConnected
+                  ? 'text-[#0b1670] dark:text-blue-400'
+                  : isSupabasePendingSetup
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-500'
+              }
+            />
+            <span>
+              {isSupabaseConnected
+                ? 'Supabase Live'
+                : isSupabasePendingSetup
+                ? 'Sync Setup Needed'
+                : 'Local Store'}
+            </span>
           </button>
         )}
 

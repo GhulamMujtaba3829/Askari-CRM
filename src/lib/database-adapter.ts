@@ -1,3 +1,4 @@
+import { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import {
   UserProfile,
   ClientRecord,
@@ -33,7 +34,11 @@ import {
   INITIAL_INQUIRIES,
   INITIAL_DAILY_REPORTS,
 } from './seed-data';
-import { getSupabaseClient } from './supabase';
+import {
+  clearSupabaseCredentials,
+  getSupabaseClient,
+  getSupabaseCredentials,
+} from './supabase';
 
 // Local storage keys
 const STORAGE_PREFIX = 'askari_ops_v7_';
@@ -55,6 +60,65 @@ const KEYS = {
   SETTINGS: `${STORAGE_PREFIX}settings`,
   CURRENT_USER_ID: `${STORAGE_PREFIX}current_user_id`,
 };
+
+type CrmCollection =
+  | 'profiles'
+  | 'clients'
+  | 'applications'
+  | 'timeline'
+  | 'documents'
+  | 'tasks'
+  | 'appointments'
+  | 'invoices'
+  | 'payments'
+  | 'targets'
+  | 'inquiries'
+  | 'daily_reports'
+  | 'audit_logs'
+  | 'notifications'
+  | 'settings';
+
+const COLLECTION_KEY_MAP: Record<CrmCollection, string> = {
+  profiles: KEYS.PROFILES,
+  clients: KEYS.CLIENTS,
+  applications: KEYS.APPLICATIONS,
+  timeline: KEYS.TIMELINE,
+  documents: KEYS.DOCUMENTS,
+  tasks: KEYS.TASKS,
+  appointments: KEYS.APPOINTMENTS,
+  invoices: KEYS.INVOICES,
+  payments: KEYS.PAYMENTS,
+  targets: KEYS.TARGETS,
+  inquiries: KEYS.INQUIRIES,
+  daily_reports: KEYS.DAILY_REPORTS,
+  audit_logs: KEYS.AUDIT_LOGS,
+  notifications: KEYS.NOTIFICATIONS,
+  settings: KEYS.SETTINGS,
+};
+
+const OPERATIONAL_COLLECTIONS: CrmCollection[] = [
+  'clients',
+  'applications',
+  'timeline',
+  'documents',
+  'tasks',
+  'appointments',
+  'invoices',
+  'payments',
+  'targets',
+  'inquiries',
+  'daily_reports',
+  'audit_logs',
+  'notifications',
+];
+
+export interface SyncStatus {
+  configured: boolean;
+  tableReady: boolean;
+  syncing: boolean;
+  lastSyncedAt?: string;
+  error?: string;
+}
 
 function getStored<T>(key: string, defaultValue: T): T {
   if (typeof window === 'undefined') return defaultValue;
@@ -79,8 +143,36 @@ function setStored<T>(key: string, value: T): void {
   }
 }
 
+function sortRecordsDesc<T extends { created_at?: string; updated_at?: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const tA = new Date(a.created_at || a.updated_at || 0).getTime();
+    const tB = new Date(b.created_at || b.updated_at || 0).getTime();
+    return tB - tA;
+  });
+}
+
 class DatabaseAdapter {
   private listeners: Array<() => void> = [];
+  private syncStatus: SyncStatus = {
+    configured: getSupabaseCredentials().isConfigured,
+    tableReady: false,
+    syncing: false,
+  };
+  private syncPromise: Promise<boolean> | null = null;
+  private pendingWrites = 0;
+  private realtimeChannel: RealtimeChannel | null = null;
+  private realtimeClientRef: SupabaseClient | null = null;
+  private realtimeTimer: number | null = null;
+  private backgroundHooksRegistered = false;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      this.registerBackgroundSyncHooks();
+      if (getSupabaseCredentials().isConfigured) {
+        void this.initSupabaseSync(false);
+      }
+    }
+  }
 
   public subscribe(listener: () => void) {
     this.listeners.push(listener);
@@ -91,6 +183,501 @@ class DatabaseAdapter {
 
   private notify() {
     this.listeners.forEach((listener) => listener());
+  }
+
+  public getSyncStatus(): SyncStatus {
+    return {
+      ...this.syncStatus,
+      configured: getSupabaseCredentials().isConfigured,
+    };
+  }
+
+  private registerBackgroundSyncHooks() {
+    if (this.backgroundHooksRegistered || typeof window === 'undefined') return;
+    this.backgroundHooksRegistered = true;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && getSupabaseCredentials().isConfigured) {
+        void this.pullFromSupabase();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        getSupabaseCredentials().isConfigured &&
+        this.pendingWrites === 0
+      ) {
+        void this.pullFromSupabase();
+      }
+    }, 20000);
+  }
+
+  private setupRealtime(client: SupabaseClient) {
+    if (this.realtimeClientRef === client && this.realtimeChannel) {
+      return;
+    }
+
+    if (this.realtimeChannel && this.realtimeClientRef) {
+      try {
+        void this.realtimeClientRef.removeChannel(this.realtimeChannel);
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.realtimeChannel = null;
+    }
+
+    this.realtimeClientRef = client;
+    this.realtimeChannel = client
+      .channel('askari_crm_records_sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'crm_records' },
+        () => {
+          if (this.pendingWrites > 0) return;
+          if (this.realtimeTimer) {
+            window.clearTimeout(this.realtimeTimer);
+          }
+          this.realtimeTimer = window.setTimeout(() => {
+            void this.pullFromSupabase();
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
+
+  private formatSupabaseError(error: { code?: string; message?: string }): {
+    tableReady: boolean;
+    message: string;
+  } {
+    const code = error.code || '';
+    const msg = error.message || 'Supabase sync error';
+
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      msg.includes('Could not find the table') ||
+      msg.includes('does not exist')
+    ) {
+      return {
+        tableReady: false,
+        message:
+          'Connected to Supabase, but the "crm_records" table is not created yet. Run the SQL Setup Script in Supabase SQL Editor.',
+      };
+    }
+
+    if (
+      code === '42501' ||
+      msg.toLowerCase().includes('permission denied') ||
+      msg.toLowerCase().includes('row-level security')
+    ) {
+      return {
+        tableReady: false,
+        message:
+          'Supabase permissions/RLS blocked access to "crm_records". Re-run the SQL Setup Script in Supabase SQL Editor.',
+      };
+    }
+
+    return { tableReady: true, message: msg };
+  }
+
+  private async fetchAllRows(client: SupabaseClient): Promise<{
+    rows: Array<{ collection: string; id: string; payload: unknown; updated_at?: string }>;
+    error?: { code?: string; message?: string };
+  }> {
+    const allRows: Array<{ collection: string; id: string; payload: unknown; updated_at?: string }> = [];
+    const pageSize = 1000;
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await client
+        .from('crm_records')
+        .select('collection, id, payload, updated_at')
+        .range(from, from + pageSize - 1);
+
+      if (error) {
+        return { rows: [], error };
+      }
+
+      if (!data || data.length === 0) {
+        break;
+      }
+
+      allRows.push(...data);
+      if (data.length < pageSize) {
+        break;
+      }
+      from += pageSize;
+    }
+
+    return { rows: allRows };
+  }
+
+  private collectLocalRows(collections: CrmCollection[]): Array<{
+    collection: CrmCollection;
+    id: string;
+    payload: unknown;
+    updated_at: string;
+  }> {
+    const nowIso = new Date().toISOString();
+    const rows: Array<{
+      collection: CrmCollection;
+      id: string;
+      payload: unknown;
+      updated_at: string;
+    }> = [];
+
+    for (const col of collections) {
+      if (col === 'settings') {
+        const settings = this.getSettings();
+        rows.push({
+          collection: 'settings',
+          id: settings.id || 'primary',
+          payload: settings,
+          updated_at: settings.updated_at || nowIso,
+        });
+        continue;
+      }
+
+      const items = getStored<Array<{ id: string; updated_at?: string; created_at?: string }>>(
+        COLLECTION_KEY_MAP[col],
+        []
+      );
+      for (const item of items) {
+        if (!item?.id) continue;
+        rows.push({
+          collection: col,
+          id: item.id,
+          payload: item,
+          updated_at: item.updated_at || item.created_at || nowIso,
+        });
+      }
+    }
+
+    return rows;
+  }
+
+  private async upsertRowsChunked(
+    client: SupabaseClient,
+    rows: Array<{ collection: CrmCollection; id: string; payload: unknown; updated_at: string }>
+  ): Promise<{ error?: { code?: string; message?: string } }> {
+    const chunkSize = 200;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const { error } = await client
+        .from('crm_records')
+        .upsert(chunk, { onConflict: 'collection,id' });
+      if (error) {
+        return { error };
+      }
+    }
+    return {};
+  }
+
+  public async initSupabaseSync(pushMissingLocalOnConnect = false): Promise<boolean> {
+    if (this.syncPromise) {
+      return this.syncPromise;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      this.syncStatus = {
+        configured: false,
+        tableReady: false,
+        syncing: false,
+      };
+      this.notify();
+      return false;
+    }
+
+    this.syncStatus = {
+      ...this.syncStatus,
+      configured: true,
+      syncing: true,
+      error: undefined,
+    };
+    this.notify();
+
+    this.syncPromise = (async () => {
+      try {
+        const { rows, error } = await this.fetchAllRows(client);
+        if (error) {
+          const parsed = this.formatSupabaseError(error);
+          this.syncStatus = {
+            configured: true,
+            tableReady: parsed.tableReady,
+            syncing: false,
+            error: parsed.message,
+          };
+          this.notify();
+          return false;
+        }
+
+        if (rows.length === 0) {
+          // Fresh Supabase table: seed with current local workspace data
+          const allLocalRows = this.collectLocalRows([
+            'profiles',
+            'settings',
+            ...OPERATIONAL_COLLECTIONS,
+          ]);
+          if (allLocalRows.length > 0) {
+            const { error: upsertErr } = await this.upsertRowsChunked(client, allLocalRows);
+            if (upsertErr) {
+              const parsed = this.formatSupabaseError(upsertErr);
+              this.syncStatus = {
+                configured: true,
+                tableReady: parsed.tableReady,
+                syncing: false,
+                error: parsed.message,
+              };
+              this.notify();
+              return false;
+            }
+          }
+        } else {
+          const grouped = new Map<CrmCollection, Map<string, unknown>>();
+          for (const row of rows) {
+            const col = row.collection as CrmCollection;
+            if (!COLLECTION_KEY_MAP[col]) continue;
+            if (!grouped.has(col)) {
+              grouped.set(col, new Map());
+            }
+            grouped.get(col)!.set(row.id, row.payload);
+          }
+
+          if (pushMissingLocalOnConnect) {
+            const localToPush: Array<{
+              collection: CrmCollection;
+              id: string;
+              payload: unknown;
+              updated_at: string;
+            }> = [];
+
+            const localRows = this.collectLocalRows([
+              'profiles',
+              'settings',
+              ...OPERATIONAL_COLLECTIONS,
+            ]);
+
+            for (const item of localRows) {
+              const remoteMap = grouped.get(item.collection);
+              const remoteHasCollection = remoteMap && remoteMap.size > 0;
+              if (item.collection === 'settings' && remoteHasCollection) {
+                continue;
+              }
+              if (!remoteMap || !remoteMap.has(item.id)) {
+                localToPush.push(item);
+                if (!grouped.has(item.collection)) {
+                  grouped.set(item.collection, new Map());
+                }
+                grouped.get(item.collection)!.set(item.id, item.payload);
+              }
+            }
+
+            if (localToPush.length > 0) {
+              await this.upsertRowsChunked(client, localToPush);
+            }
+          }
+
+          // Hydrate local cache from Supabase
+          const remoteProfiles = Array.from(grouped.get('profiles')?.values() || []) as UserProfile[];
+          if (remoteProfiles.length > 0) {
+            setStored(KEYS.PROFILES, remoteProfiles);
+          } else {
+            const profileRows = this.collectLocalRows(['profiles']);
+            if (profileRows.length > 0) {
+              await this.upsertRowsChunked(client, profileRows);
+            }
+          }
+
+          const remoteSettingsMap = grouped.get('settings');
+          if (remoteSettingsMap && remoteSettingsMap.size > 0) {
+            const primarySettings =
+              (remoteSettingsMap.get('primary') as SystemSettings | undefined) ||
+              (Array.from(remoteSettingsMap.values())[0] as SystemSettings);
+            if (primarySettings) {
+              setStored(KEYS.SETTINGS, primarySettings);
+            }
+          } else {
+            const settingsRows = this.collectLocalRows(['settings']);
+            if (settingsRows.length > 0) {
+              await this.upsertRowsChunked(client, settingsRows);
+            }
+          }
+
+          for (const col of OPERATIONAL_COLLECTIONS) {
+            const items = Array.from(grouped.get(col)?.values() || []) as Array<{
+              created_at?: string;
+              updated_at?: string;
+            }>;
+            setStored(COLLECTION_KEY_MAP[col], sortRecordsDesc(items));
+          }
+        }
+
+        this.setupRealtime(client);
+        this.syncStatus = {
+          configured: true,
+          tableReady: true,
+          syncing: false,
+          lastSyncedAt: new Date().toISOString(),
+          error: undefined,
+        };
+        this.notify();
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to sync with Supabase';
+        this.syncStatus = {
+          configured: true,
+          tableReady: false,
+          syncing: false,
+          error: message,
+        };
+        this.notify();
+        return false;
+      } finally {
+        this.syncPromise = null;
+      }
+    })();
+
+    return this.syncPromise;
+  }
+
+  public async pullFromSupabase(): Promise<boolean> {
+    if (this.pendingWrites > 0) return false;
+    return this.initSupabaseSync(false);
+  }
+
+  public async syncNow(): Promise<boolean> {
+    return this.initSupabaseSync(true);
+  }
+
+  public disconnectSupabase(): void {
+    if (this.realtimeChannel && this.realtimeClientRef) {
+      try {
+        void this.realtimeClientRef.removeChannel(this.realtimeChannel);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    this.realtimeChannel = null;
+    this.realtimeClientRef = null;
+    clearSupabaseCredentials();
+    this.syncStatus = {
+      configured: false,
+      tableReady: false,
+      syncing: false,
+      lastSyncedAt: undefined,
+      error: undefined,
+    };
+    this.notify();
+  }
+
+  private syncUpsert(collection: CrmCollection, items: unknown[], quiet = false): void {
+    const client = getSupabaseClient();
+    if (!client || items.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const rows = items
+      .map((item) => {
+        const rec = item as { id?: string; updated_at?: string; created_at?: string };
+        if (!rec?.id) return null;
+        return {
+          collection,
+          id: rec.id,
+          payload: item,
+          updated_at: rec.updated_at || rec.created_at || nowIso,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+
+    if (rows.length === 0) return;
+
+    this.pendingWrites += 1;
+    void (async () => {
+      try {
+        const { error } = await this.upsertRowsChunked(client, rows);
+        if (error) {
+          const parsed = this.formatSupabaseError(error);
+          this.syncStatus = {
+            ...this.syncStatus,
+            configured: true,
+            tableReady: parsed.tableReady,
+            error: parsed.message,
+          };
+          this.notify();
+        } else {
+          this.syncStatus = {
+            ...this.syncStatus,
+            configured: true,
+            tableReady: true,
+            lastSyncedAt: new Date().toISOString(),
+            error: undefined,
+          };
+          if (!quiet) {
+            this.notify();
+          }
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to save to Supabase';
+        this.syncStatus = {
+          ...this.syncStatus,
+          configured: true,
+          error: message,
+        };
+        this.notify();
+      } finally {
+        this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+      }
+    })();
+  }
+
+  private syncDelete(collection: CrmCollection, ids: string[]): void {
+    const client = getSupabaseClient();
+    if (!client || ids.length === 0) return;
+
+    this.pendingWrites += 1;
+    void (async () => {
+      try {
+        const { error } = await client
+          .from('crm_records')
+          .delete()
+          .eq('collection', collection)
+          .in('id', ids);
+
+        if (error) {
+          const parsed = this.formatSupabaseError(error);
+          this.syncStatus = {
+            ...this.syncStatus,
+            configured: true,
+            tableReady: parsed.tableReady,
+            error: parsed.message,
+          };
+          this.notify();
+        } else {
+          this.syncStatus = {
+            ...this.syncStatus,
+            configured: true,
+            tableReady: true,
+            lastSyncedAt: new Date().toISOString(),
+            error: undefined,
+          };
+          this.notify();
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to delete from Supabase';
+        this.syncStatus = {
+          ...this.syncStatus,
+          configured: true,
+          error: message,
+        };
+        this.notify();
+      } finally {
+        this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+      }
+    })();
   }
 
   // --- CURRENT AUTH / ACTIVE USER ---
@@ -144,6 +731,7 @@ class DatabaseAdapter {
     };
     profiles.push(newProfile);
     setStored(KEYS.PROFILES, profiles);
+    this.syncUpsert('profiles', [newProfile]);
 
     this.logAudit({
       action: 'STAFF_ACCOUNT_CREATED',
@@ -167,6 +755,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.PROFILES, profiles);
+    this.syncUpsert('profiles', [profiles[index]]);
 
     this.logAudit({
       action: 'STAFF_ACCOUNT_UPDATED',
@@ -190,6 +779,8 @@ class DatabaseAdapter {
     }
 
     setStored(KEYS.PROFILES, profiles.filter((p) => p.id !== id));
+    this.syncDelete('profiles', [id]);
+
     this.logAudit({
       action: 'STAFF_ACCOUNT_DELETED',
       resource_type: 'USER',
@@ -224,6 +815,7 @@ class DatabaseAdapter {
     };
     clients.unshift(newClient);
     setStored(KEYS.CLIENTS, clients);
+    this.syncUpsert('clients', [newClient]);
 
     this.logAudit({
       action: 'CLIENT_CREATED',
@@ -247,6 +839,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.CLIENTS, clients);
+    this.syncUpsert('clients', [clients[index]]);
 
     this.logAudit({
       action: 'CLIENT_UPDATED',
@@ -266,17 +859,37 @@ class DatabaseAdapter {
 
     setStored(KEYS.CLIENTS, clients.filter((c) => c.id !== id));
 
-    // Cascade delete all linked records for this client
-    const clientAppIds = new Set(
-      this.getApplications().filter((a) => a.client_id === id).map((a) => a.id)
-    );
-    setStored(KEYS.APPLICATIONS, this.getApplications().filter((a) => a.client_id !== id));
-    setStored(KEYS.TIMELINE, this.getTimeline().filter((t) => !clientAppIds.has(t.application_id)));
-    setStored(KEYS.DOCUMENTS, this.getDocuments().filter((d) => d.client_id !== id));
-    setStored(KEYS.TASKS, this.getTasks().filter((t) => t.client_id !== id));
-    setStored(KEYS.APPOINTMENTS, this.getAppointments().filter((a) => a.client_id !== id));
-    setStored(KEYS.INVOICES, this.getInvoices().filter((i) => i.client_id !== id));
-    setStored(KEYS.PAYMENTS, this.getPayments().filter((p) => p.client_id !== id));
+    const allApps = this.getApplications();
+    const clientAppIds = new Set(allApps.filter((a) => a.client_id === id).map((a) => a.id));
+    const allTimeline = this.getTimeline();
+    const removedTimelineIds = allTimeline.filter((t) => clientAppIds.has(t.application_id)).map((t) => t.id);
+    const allDocs = this.getDocuments();
+    const removedDocIds = allDocs.filter((d) => d.client_id === id).map((d) => d.id);
+    const allTasks = this.getTasks();
+    const removedTaskIds = allTasks.filter((t) => t.client_id === id).map((t) => t.id);
+    const allApts = this.getAppointments();
+    const removedAptIds = allApts.filter((a) => a.client_id === id).map((a) => a.id);
+    const allInvs = this.getInvoices();
+    const removedInvIds = allInvs.filter((i) => i.client_id === id).map((i) => i.id);
+    const allPays = this.getPayments();
+    const removedPayIds = allPays.filter((p) => p.client_id === id).map((p) => p.id);
+
+    setStored(KEYS.APPLICATIONS, allApps.filter((a) => a.client_id !== id));
+    setStored(KEYS.TIMELINE, allTimeline.filter((t) => !clientAppIds.has(t.application_id)));
+    setStored(KEYS.DOCUMENTS, allDocs.filter((d) => d.client_id !== id));
+    setStored(KEYS.TASKS, allTasks.filter((t) => t.client_id !== id));
+    setStored(KEYS.APPOINTMENTS, allApts.filter((a) => a.client_id !== id));
+    setStored(KEYS.INVOICES, allInvs.filter((i) => i.client_id !== id));
+    setStored(KEYS.PAYMENTS, allPays.filter((p) => p.client_id !== id));
+
+    this.syncDelete('clients', [id]);
+    this.syncDelete('applications', Array.from(clientAppIds));
+    this.syncDelete('timeline', removedTimelineIds);
+    this.syncDelete('documents', removedDocIds);
+    this.syncDelete('tasks', removedTaskIds);
+    this.syncDelete('appointments', removedAptIds);
+    this.syncDelete('invoices', removedInvIds);
+    this.syncDelete('payments', removedPayIds);
 
     this.logAudit({
       action: 'CLIENT_DELETED',
@@ -295,22 +908,25 @@ class DatabaseAdapter {
     const duplicate = clients.find((c) => c.id === duplicateId);
     if (!primary || !duplicate) return false;
 
-    // Reassign applications, documents, tasks, appointments, invoices to primary
     const apps = this.getApplications().map((a) => (a.client_id === duplicateId ? { ...a, client_id: primaryId } : a));
     setStored(KEYS.APPLICATIONS, apps);
+    this.syncUpsert('applications', apps.filter((a) => a.client_id === primaryId));
 
     const docs = this.getDocuments().map((d) => (d.client_id === duplicateId ? { ...d, client_id: primaryId } : d));
     setStored(KEYS.DOCUMENTS, docs);
+    this.syncUpsert('documents', docs.filter((d) => d.client_id === primaryId));
 
     const tasks = this.getTasks().map((t) => (t.client_id === duplicateId ? { ...t, client_id: primaryId } : t));
     setStored(KEYS.TASKS, tasks);
+    this.syncUpsert('tasks', tasks.filter((t) => t.client_id === primaryId));
 
     const invs = this.getInvoices().map((i) => (i.client_id === duplicateId ? { ...i, client_id: primaryId } : i));
     setStored(KEYS.INVOICES, invs);
+    this.syncUpsert('invoices', invs.filter((i) => i.client_id === primaryId));
 
-    // Remove duplicate client
     const updatedClients = clients.filter((c) => c.id !== duplicateId);
     setStored(KEYS.CLIENTS, updatedClients);
+    this.syncDelete('clients', [duplicateId]);
 
     this.logAudit({
       action: 'CLIENT_DUPLICATE_MERGED',
@@ -348,6 +964,7 @@ class DatabaseAdapter {
     };
     applications.unshift(newApp);
     setStored(KEYS.APPLICATIONS, applications);
+    this.syncUpsert('applications', [newApp]);
 
     // Initial timeline record
     this.addTimelineEvent({
@@ -392,6 +1009,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.APPLICATIONS, applications);
+    this.syncUpsert('applications', [applications[index]]);
 
     // Add timeline event
     this.addTimelineEvent({
@@ -423,6 +1041,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.APPLICATIONS, applications);
+    this.syncUpsert('applications', [applications[index]]);
 
     this.logAudit({
       action: 'APPLICATION_UPDATED',
@@ -440,20 +1059,35 @@ class DatabaseAdapter {
     const target = applications.find((a) => a.id === id);
     if (!target) return false;
 
+    const allTimeline = this.getTimeline();
+    const removedTimelineIds = allTimeline.filter((t) => t.application_id === id).map((t) => t.id);
+
+    const updatedTasks = this.getTasks().map((t) =>
+      t.application_id === id ? { ...t, application_id: undefined } : t
+    );
+    const affectedTasks = updatedTasks.filter((t) => !t.application_id);
+
+    const updatedDocs = this.getDocuments().map((d) =>
+      d.application_id === id ? { ...d, application_id: undefined } : d
+    );
+    const affectedDocs = updatedDocs.filter((d) => !d.application_id);
+
+    const updatedInvs = this.getInvoices().map((i) =>
+      i.application_id === id ? { ...i, application_id: undefined } : i
+    );
+    const affectedInvs = updatedInvs.filter((i) => !i.application_id);
+
     setStored(KEYS.APPLICATIONS, applications.filter((a) => a.id !== id));
-    setStored(KEYS.TIMELINE, this.getTimeline().filter((t) => t.application_id !== id));
-    setStored(
-      KEYS.TASKS,
-      this.getTasks().map((t) => (t.application_id === id ? { ...t, application_id: undefined } : t))
-    );
-    setStored(
-      KEYS.DOCUMENTS,
-      this.getDocuments().map((d) => (d.application_id === id ? { ...d, application_id: undefined } : d))
-    );
-    setStored(
-      KEYS.INVOICES,
-      this.getInvoices().map((i) => (i.application_id === id ? { ...i, application_id: undefined } : i))
-    );
+    setStored(KEYS.TIMELINE, allTimeline.filter((t) => t.application_id !== id));
+    setStored(KEYS.TASKS, updatedTasks);
+    setStored(KEYS.DOCUMENTS, updatedDocs);
+    setStored(KEYS.INVOICES, updatedInvs);
+
+    this.syncDelete('applications', [id]);
+    this.syncDelete('timeline', removedTimelineIds);
+    this.syncUpsert('tasks', affectedTasks);
+    this.syncUpsert('documents', affectedDocs);
+    this.syncUpsert('invoices', affectedInvs);
 
     this.logAudit({
       action: 'APPLICATION_DELETED',
@@ -485,6 +1119,7 @@ class DatabaseAdapter {
     };
     list.unshift(newEvent);
     setStored(KEYS.TIMELINE, list);
+    this.syncUpsert('timeline', [newEvent], true);
     return newEvent;
   }
 
@@ -504,6 +1139,7 @@ class DatabaseAdapter {
     };
     docs.unshift(newDoc);
     setStored(KEYS.DOCUMENTS, docs);
+    this.syncUpsert('documents', [newDoc]);
 
     this.logAudit({
       action: 'DOCUMENT_UPLOADED',
@@ -530,6 +1166,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.DOCUMENTS, docs);
+    this.syncUpsert('documents', [docs[index]]);
 
     this.logAudit({
       action: 'DOCUMENT_STATUS_CHANGED',
@@ -548,6 +1185,8 @@ class DatabaseAdapter {
     if (!target) return false;
 
     setStored(KEYS.DOCUMENTS, docs.filter((d) => d.id !== id));
+    this.syncDelete('documents', [id]);
+
     this.logAudit({
       action: 'DOCUMENT_DELETED',
       resource_type: 'DOCUMENT',
@@ -576,6 +1215,7 @@ class DatabaseAdapter {
     };
     tasks.unshift(newTask);
     setStored(KEYS.TASKS, tasks);
+    this.syncUpsert('tasks', [newTask]);
 
     this.logAudit({
       action: 'TASK_CREATED',
@@ -601,6 +1241,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.TASKS, tasks);
+    this.syncUpsert('tasks', [tasks[index]]);
 
     this.logAudit({
       action: 'TASK_STATUS_UPDATED',
@@ -629,6 +1270,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.TASKS, tasks);
+    this.syncUpsert('tasks', [tasks[index]]);
 
     this.logAudit({
       action: 'TASK_UPDATED',
@@ -647,6 +1289,8 @@ class DatabaseAdapter {
     if (!target) return false;
 
     setStored(KEYS.TASKS, tasks.filter((t) => t.id !== id));
+    this.syncDelete('tasks', [id]);
+
     this.logAudit({
       action: 'TASK_DELETED',
       resource_type: 'TASK',
@@ -665,6 +1309,7 @@ class DatabaseAdapter {
 
     tasks[index] = { ...tasks[index], reminder_dismissed: true };
     setStored(KEYS.TASKS, tasks);
+    this.syncUpsert('tasks', [tasks[index]]);
     this.notify();
     return true;
   }
@@ -693,6 +1338,7 @@ class DatabaseAdapter {
     };
     apts.unshift(newApt);
     setStored(KEYS.APPOINTMENTS, apts);
+    this.syncUpsert('appointments', [newApt]);
 
     this.logAudit({
       action: 'APPOINTMENT_SCHEDULED',
@@ -715,6 +1361,7 @@ class DatabaseAdapter {
       ...updates,
     };
     setStored(KEYS.APPOINTMENTS, apts);
+    this.syncUpsert('appointments', [apts[index]]);
     this.notify();
     return apts[index];
   }
@@ -725,6 +1372,8 @@ class DatabaseAdapter {
     if (!target) return false;
 
     setStored(KEYS.APPOINTMENTS, apts.filter((a) => a.id !== id));
+    this.syncDelete('appointments', [id]);
+
     this.logAudit({
       action: 'APPOINTMENT_DELETED',
       resource_type: 'APPOINTMENT',
@@ -760,6 +1409,7 @@ class DatabaseAdapter {
     };
     invoices.unshift(newInvoice);
     setStored(KEYS.INVOICES, invoices);
+    this.syncUpsert('invoices', [newInvoice]);
 
     this.logAudit({
       action: 'INVOICE_GENERATED',
@@ -785,6 +1435,7 @@ class DatabaseAdapter {
     };
     payments.unshift(newPayment);
     setStored(KEYS.PAYMENTS, payments);
+    this.syncUpsert('payments', [newPayment]);
 
     // Update corresponding invoice
     const invIndex = invoices.findIndex((i) => i.id === payment.invoice_id);
@@ -800,6 +1451,7 @@ class DatabaseAdapter {
         updated_at: new Date().toISOString(),
       };
       setStored(KEYS.INVOICES, invoices);
+      this.syncUpsert('invoices', [invoices[invIndex]]);
 
       // Also update linked application payment status if exists
       if (inv.application_id) {
@@ -825,8 +1477,14 @@ class DatabaseAdapter {
     const target = invoices.find((i) => i.id === id);
     if (!target) return false;
 
+    const allPayments = this.getPayments();
+    const removedPaymentIds = allPayments.filter((p) => p.invoice_id === id).map((p) => p.id);
+
     setStored(KEYS.INVOICES, invoices.filter((i) => i.id !== id));
-    setStored(KEYS.PAYMENTS, this.getPayments().filter((p) => p.invoice_id !== id));
+    setStored(KEYS.PAYMENTS, allPayments.filter((p) => p.invoice_id !== id));
+
+    this.syncDelete('invoices', [id]);
+    this.syncDelete('payments', removedPaymentIds);
 
     if (target.application_id) {
       this.updateApplication(target.application_id, { payment_status: 'Pending' });
@@ -850,6 +1508,7 @@ class DatabaseAdapter {
 
     const remainingPayments = payments.filter((p) => p.id !== id);
     setStored(KEYS.PAYMENTS, remainingPayments);
+    this.syncDelete('payments', [id]);
 
     // Recalculate parent invoice paid_amount & status
     const invoices = this.getInvoices();
@@ -873,6 +1532,7 @@ class DatabaseAdapter {
         updated_at: new Date().toISOString(),
       };
       setStored(KEYS.INVOICES, invoices);
+      this.syncUpsert('invoices', [invoices[invIndex]]);
 
       if (inv.application_id) {
         this.updateApplication(inv.application_id, { payment_status: newStatus });
@@ -904,7 +1564,7 @@ class DatabaseAdapter {
     const logs = this.getAuditLogs();
     const currentUser = this.getCurrentUser();
     const newLog: AuditLogRecord = {
-      id: `adt-${Date.now().toString(36)}`,
+      id: `adt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       actor_id: currentUser?.id,
       actor_name: currentUser?.full_name || 'System Operator',
       actor_email: currentUser?.email || 'system@visaportal.com',
@@ -912,13 +1572,17 @@ class DatabaseAdapter {
       resource_type: entry.resource_type,
       resource_id: entry.resource_id,
       metadata: entry.metadata,
-      ip_address: '192.168.1.1 (Authenticated)',
+      ip_address: 'Web Session (Authenticated)',
       created_at: new Date().toISOString(),
     };
     logs.unshift(newLog);
-    // Keep last 500 audit logs
-    if (logs.length > 500) logs.pop();
+    if (logs.length > 500) {
+      const trimmed = logs.slice(500).map((l) => l.id);
+      this.syncDelete('audit_logs', trimmed);
+      logs.length = 500;
+    }
     setStored(KEYS.AUDIT_LOGS, logs);
+    this.syncUpsert('audit_logs', [newLog], true);
   }
 
   // --- NOTIFICATIONS ---
@@ -932,14 +1596,29 @@ class DatabaseAdapter {
     const list = getStored<NotificationRecord[]>(KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
     const updated = list.map((n) => (n.id === id ? { ...n, is_read: true } : n));
     setStored(KEYS.NOTIFICATIONS, updated);
+    const changed = updated.find((n) => n.id === id);
+    if (changed) {
+      this.syncUpsert('notifications', [changed]);
+    }
     this.notify();
   }
 
   public markAllNotificationsAsRead(): void {
     const list = getStored<NotificationRecord[]>(KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
     const currentId = this.getCurrentUserId();
-    const updated = list.map((n) => (n.user_id === currentId || n.user_id === 'all' ? { ...n, is_read: true } : n));
+    const changed: NotificationRecord[] = [];
+    const updated = list.map((n) => {
+      if ((n.user_id === currentId || n.user_id === 'all') && !n.is_read) {
+        const next = { ...n, is_read: true };
+        changed.push(next);
+        return next;
+      }
+      return n;
+    });
     setStored(KEYS.NOTIFICATIONS, updated);
+    if (changed.length > 0) {
+      this.syncUpsert('notifications', changed);
+    }
     this.notify();
   }
 
@@ -956,6 +1635,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.SETTINGS, updated);
+    this.syncUpsert('settings', [updated]);
 
     this.logAudit({
       action: 'SYSTEM_SETTINGS_UPDATED',
@@ -1030,6 +1710,7 @@ class DatabaseAdapter {
     };
     targets.unshift(newTarget);
     setStored(KEYS.TARGETS, targets);
+    this.syncUpsert('targets', [newTarget]);
 
     this.logAudit({
       action: 'TARGET_CREATED',
@@ -1060,6 +1741,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.TARGETS, targets);
+    this.syncUpsert('targets', [targets[index]]);
 
     this.logAudit({
       action: 'TARGET_UPDATED',
@@ -1081,6 +1763,8 @@ class DatabaseAdapter {
       KEYS.TARGETS,
       targets.filter((t) => t.id !== id)
     );
+    this.syncDelete('targets', [id]);
+
     this.logAudit({
       action: 'TARGET_DELETED',
       resource_type: 'TARGET',
@@ -1167,6 +1851,7 @@ class DatabaseAdapter {
     };
     list.unshift(newInquiry);
     setStored(KEYS.INQUIRIES, list);
+    this.syncUpsert('inquiries', [newInquiry]);
 
     this.logAudit({
       action: 'INQUIRY_LOGGED',
@@ -1195,6 +1880,7 @@ class DatabaseAdapter {
       updated_at: new Date().toISOString(),
     };
     setStored(KEYS.INQUIRIES, list);
+    this.syncUpsert('inquiries', [list[index]]);
 
     this.logAudit({
       action: 'INQUIRY_UPDATED',
@@ -1216,6 +1902,8 @@ class DatabaseAdapter {
       KEYS.INQUIRIES,
       list.filter((i) => i.id !== id)
     );
+    this.syncDelete('inquiries', [id]);
+
     this.logAudit({
       action: 'INQUIRY_DELETED',
       resource_type: 'INQUIRY',
@@ -1356,6 +2044,7 @@ class DatabaseAdapter {
       };
       reports[existingIndex] = updated;
       setStored(KEYS.DAILY_REPORTS, reports);
+      this.syncUpsert('daily_reports', [updated]);
 
       this.logAudit({
         action:
@@ -1382,6 +2071,7 @@ class DatabaseAdapter {
     };
     reports.unshift(created);
     setStored(KEYS.DAILY_REPORTS, reports);
+    this.syncUpsert('daily_reports', [created]);
 
     this.logAudit({
       action:
@@ -1406,6 +2096,8 @@ class DatabaseAdapter {
       KEYS.DAILY_REPORTS,
       reports.filter((r) => r.id !== id)
     );
+    this.syncDelete('daily_reports', [id]);
+
     this.logAudit({
       action: 'CEO_EOD_REPORT_DELETED',
       resource_type: 'REPORT',
@@ -1434,9 +2126,25 @@ class DatabaseAdapter {
     setStored(KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
     setStored(KEYS.SETTINGS, INITIAL_SYSTEM_SETTINGS);
     setStored(KEYS.CURRENT_USER_ID, INITIAL_PROFILES[0].id);
+
+    const client = getSupabaseClient();
+    if (client) {
+      this.pendingWrites += 1;
+      void (async () => {
+        try {
+          await client.from('crm_records').delete().in('collection', OPERATIONAL_COLLECTIONS);
+          const seedRows = this.collectLocalRows(['profiles', 'settings']);
+          await this.upsertRowsChunked(client, seedRows);
+        } catch (err) {
+          console.error('Failed to reset Supabase records:', err);
+        } finally {
+          this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+        }
+      })();
+    }
+
     this.notify();
   }
 }
 
 export const db = new DatabaseAdapter();
-
